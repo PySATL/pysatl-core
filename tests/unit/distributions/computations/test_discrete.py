@@ -43,7 +43,7 @@ from pysatl_core.distributions.support import (
     IntegerLatticeDiscreteSupport,
 )
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL as DEFAULT_ANALYTICAL_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL as DEFAULT_ANALYTICAL_LABEL,
     CharacteristicName,
     Kind,
     NumericArray,

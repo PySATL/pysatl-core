@@ -88,7 +88,7 @@ class BinaryDistribution(DerivedDistribution, ABC):
         self._transformation_methods = methods
         transformed_support = self._transform_support(left_snapshot.support, right_snapshot.support)
         self._precomputed_support = transformed_support
-        entry_computations, loop_analytical_flags = self._build_entry_computations(
+        entry_computations = self._build_entry_computations(
             distribution_type=distribution_type,
             bases=bases,
             methods=self._transformation_methods,
@@ -102,7 +102,6 @@ class BinaryDistribution(DerivedDistribution, ABC):
             support=transformed_support,
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
-            loop_analytical_flags=loop_analytical_flags,
         )
 
     @property
@@ -163,12 +162,9 @@ class BinaryDistribution(DerivedDistribution, ABC):
         distribution_type: DistributionType,
         bases: Mapping[ParentRole, LightweightDistribution],
         methods: TransformationMethodSpecsMap,
-    ) -> tuple[
-        Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]],
-        Mapping[GenericCharacteristicName, Mapping[LabelName, bool]],
-    ]:
+    ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]]:
         """
-        Build analytical computations for the concrete binary transformation.
+        Build entry computations for the concrete binary transformation.
         """
         kind = cast(Kind | None, getattr(distribution_type, "kind", None))
         if kind not in {Kind.CONTINUOUS, Kind.DISCRETE}:
@@ -181,7 +177,7 @@ class BinaryDistribution(DerivedDistribution, ABC):
                 return True
             return characteristic in bases[role].entry_computations
 
-        computations, loop_analytical_flags = self._build_transformation_entry_computations(
+        computations = self._build_transformation_entry_computations(
             transformation_name=TransformationName.BINARY,
             bases=bases,
             methods=methods,
@@ -189,10 +185,10 @@ class BinaryDistribution(DerivedDistribution, ABC):
         )
 
         if computations:
-            return computations, loop_analytical_flags
+            return computations
 
         raise RuntimeError(
-            "Binary transformation produced no analytical computations. "
+            "Binary transformation produced no entry computations. "
             "At least one source characteristic must be present."
         )
 

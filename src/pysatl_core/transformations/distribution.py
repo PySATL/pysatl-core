@@ -63,8 +63,8 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         ),
     ]
         Derived characteristic methods exposed by the transformation.
-        Presence here means that at least one ancestor in the derivation
-        chain is analytical.
+        Presence means a transformation method can start computation for
+        this characteristic. The complete chain may be numerical.
     transformation_name : TransformationName
         Logical name of the transformation.
     support : Support | None, optional
@@ -73,13 +73,6 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         Strategy used to generate random samples.
     computation_strategy : ComputationStrategy | None, optional
         Strategy used to resolve characteristics.
-    loop_analytical_flags : Mapping[
-        GenericCharacteristicName,
-        Mapping[LabelName, bool],
-    ] | None, optional
-        Optional graph flags for loop analytical status.
-        A loop has ``is_analytical=True`` only when all required ancestors
-        of that characteristic are analytical.
     """
 
     def __init__(
@@ -95,14 +88,7 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         support: Support | None = None,
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
-        loop_analytical_flags: (
-            Mapping[GenericCharacteristicName, Mapping[LabelName, bool]] | None
-        ) = None,
     ) -> None:
-        self._loop_analytical_flags = {
-            characteristic_name: dict(flags_by_label)
-            for characteristic_name, flags_by_label in (loop_analytical_flags or {}).items()
-        }
         super().__init__(
             distribution_type=distribution_type,
             entry_computations=entry_computations,
@@ -130,20 +116,6 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         """Get the logical name of the transformation."""
         return self._transformation_name
 
-    def loop_is_analytical(
-        self,
-        characteristic_name: GenericCharacteristicName,
-        label_name: LabelName,
-    ) -> bool:
-        """
-        Return transformation-aware analytical flag for a loop method.
-
-        The method returns ``True`` only when all required predecessors are
-        analytical. A method can still be present in
-        ``entry_computations`` when this returns ``False``.
-        """
-        return self._loop_analytical_flags.get(characteristic_name, {}).get(label_name, True)
-
     @staticmethod
     def _resolve_transformation_methods(
         *,
@@ -160,17 +132,13 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         bases: Mapping[ParentRole, LightweightDistribution],
         methods: TransformationMethodSpecsMap,
         source_validator: Callable[[ParentRole, GenericCharacteristicName], bool] | None = None,
-    ) -> tuple[
-        Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]],
-        Mapping[GenericCharacteristicName, Mapping[LabelName, bool]],
-    ]:
+    ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]]:
         """
-        Build analytical computations from transformation method specifications.
+        Build entry computations from transformation method specifications.
         """
         computations: dict[
             GenericCharacteristicName, dict[LabelName, TransformationMethod[Any, Any]]
         ] = {}
-        loop_analytical_flags: dict[GenericCharacteristicName, dict[LabelName, bool]] = {}
 
         for target, labeled_specs in methods.items():
             for label, (source_requirements_resolver, evaluator) in labeled_specs.items():
@@ -199,9 +167,8 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
                     continue
 
                 computations.setdefault(target, {})[label] = method
-                loop_analytical_flags.setdefault(target, {})[label] = method.is_analytical
 
-        return computations, loop_analytical_flags
+        return computations
 
     def approximate(
         self,
@@ -268,7 +235,7 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
 
 class ApproximatedDistribution(DerivedDistribution):
     """
-    Derived distribution whose analytical computations were materialized by an
+    Derived distribution whose entry computations were materialized by an
     external approximator.
 
     Parameters
@@ -313,22 +280,7 @@ class ApproximatedDistribution(DerivedDistribution):
             support=support,
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
-            loop_analytical_flags={},
         )
-        self._loop_analytical_flags = self._build_non_analytical_loop_flags(self.entry_computations)
-
-    @staticmethod
-    def _build_non_analytical_loop_flags(
-        entry_computations: Mapping[
-            GenericCharacteristicName,
-            Mapping[LabelName, AnalyticalComputation[Any, Any]],
-        ],
-    ) -> dict[GenericCharacteristicName, dict[LabelName, bool]]:
-        """Build loop flags where every approximation loop is non-analytical."""
-        return {
-            characteristic_name: dict.fromkeys(labeled_methods, False)
-            for characteristic_name, labeled_methods in entry_computations.items()
-        }
 
     @property
     def parent_roles(self) -> tuple[ParentRole, ...]:

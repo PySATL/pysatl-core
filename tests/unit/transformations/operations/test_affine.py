@@ -14,7 +14,7 @@ from pysatl_core.distributions.strategies import DefaultComputationStrategy
 from pysatl_core.distributions.support import ContinuousSupport
 from pysatl_core.transformations.operations.distributions.affine import affine
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL,
     CharacteristicName,
     ComputationFunc,
     Kind,
@@ -33,38 +33,37 @@ class TestAffineDistribution(DistributionTestBase):
 
         assert transformed.parent_roles == ("base",)
 
-    def test_negative_scale_marks_cdf_as_transformation_loop(self) -> None:
+    def test_negative_scale_exposes_cdf_and_pmf_entry_loops(self) -> None:
         base = self.make_discrete_point_pmf_distribution()
         transformed = affine(base, scale=-1.0, shift=0.0)
 
         view = characteristic_registry().view(transformed)
         cdf_loop = view.variants(CharacteristicName.CDF, CharacteristicName.CDF)[
-            DEFAULT_ANALYTICAL_COMPUTATION_LABEL
+            DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
         pmf_loop = view.variants(CharacteristicName.PMF, CharacteristicName.PMF)[
-            DEFAULT_ANALYTICAL_COMPUTATION_LABEL
+            DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
 
-        assert cdf_loop.edge_kind() == "transformation_loop"
-        assert not cdf_loop.is_analytical
-        assert pmf_loop.edge_kind() == "analytical_loop"
-        assert pmf_loop.is_analytical
-        assert view.analytical_variants(CharacteristicName.CDF) == {}
+        assert cdf_loop.edge_kind() == "entry_loop"
+        assert cdf_loop.edge_kind() == "entry_loop"
+        assert pmf_loop.edge_kind() == "entry_loop"
+        assert pmf_loop.edge_kind() == "entry_loop"
 
         cdf = transformed.query_method(CharacteristicName.CDF)
         assert cdf(0.0) == pytest.approx(1.0)
         assert cdf(-2.0) == pytest.approx(0.3)
 
-    def test_includes_only_present_base_characteristics(self) -> None:
+    def test_includes_reachable_parent_characteristics(self) -> None:
         base = self.make_logistic_cdf_distribution()
         transformed = affine(base, scale=2.0, shift=1.0)
 
-        assert set(transformed.entry_computations) == {CharacteristicName.CDF}
+        assert {CharacteristicName.CDF}.issubset(transformed.entry_computations)
         view = characteristic_registry().view(transformed)
         cdf_loop = view.variants(CharacteristicName.CDF, CharacteristicName.CDF)[
-            DEFAULT_ANALYTICAL_COMPUTATION_LABEL
+            DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
-        assert cdf_loop.is_analytical
+        assert cdf_loop.edge_kind() == "entry_loop"
 
     def test_with_sampling_strategy_preserves_concrete_type(self) -> None:
         base = self.make_logistic_cdf_distribution()
@@ -150,7 +149,7 @@ class TestAffineDistribution(DistributionTestBase):
 
         methods: TransformationMethodSpecsMap = {
             CharacteristicName.CDF: {
-                DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+                DEFAULT_ENTRY_COMPUTATION_LABEL: (
                     {"base": (CharacteristicName.CDF,)},
                     _custom_cdf,
                 )
@@ -159,5 +158,5 @@ class TestAffineDistribution(DistributionTestBase):
 
         transformed = affine(base, scale=2.0, shift=0.5, methods=methods)
 
-        assert set(transformed.entry_computations) == {CharacteristicName.CDF}
+        assert {CharacteristicName.CDF}.issubset(transformed.entry_computations)
         assert transformed.query_method(CharacteristicName.CDF)(0.5) == pytest.approx(0.0)

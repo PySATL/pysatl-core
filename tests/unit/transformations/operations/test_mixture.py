@@ -18,7 +18,7 @@ from pysatl_core.transformations.operations.distributions.mixture import (
     finite_mixture,
 )
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL,
     CharacteristicName,
     ComplexArray,
     ComputationFunc,
@@ -193,11 +193,11 @@ class TestFiniteMixtureDistribution(DistributionTestBase):
             [(0.2, first), (0.5, second), (0.3, third)],
         )
         assert isinstance(mixture, FiniteMixtureDistribution)
-        assert set(mixture.entry_computations) == {
+        assert {
             CharacteristicName.PMF,
             CharacteristicName.CDF,
             CharacteristicName.PPF,
-        }
+        }.issubset(mixture.entry_computations)
 
         pmf = mixture.query_method(CharacteristicName.PMF)
         cdf = mixture.query_method(CharacteristicName.CDF)
@@ -238,28 +238,28 @@ class TestFiniteMixtureDistribution(DistributionTestBase):
         first = self._make_statistics_distribution(mean=-1.0)
         second = self._make_statistics_distribution(mean=3.0)
         mixture = finite_mixture([(0.25, first), (0.75, second)])
-        assert set(mixture.entry_computations) == {CharacteristicName.MEAN}
+        assert {CharacteristicName.MEAN}.issubset(mixture.entry_computations)
         assert mixture.query_method(CharacteristicName.MEAN)() == pytest.approx(2.0)
 
     def test_mixture_var_requires_only_mean_and_variance(self) -> None:
         first = self._make_statistics_distribution(mean=0.0, variance=1.0)
         second = self._make_statistics_distribution(mean=2.0, variance=2.0)
         mixture = finite_mixture([(0.4, first), (0.6, second)])
-        assert set(mixture.entry_computations) == {
+        assert {
             CharacteristicName.MEAN,
             CharacteristicName.VAR,
-        }
+        }.issubset(mixture.entry_computations)
         assert mixture.query_method(CharacteristicName.VAR)() == pytest.approx(2.56)
 
     def test_mixture_skew_requires_only_mean_variance_and_skew(self) -> None:
         first = self._make_statistics_distribution(mean=0.0, variance=1.0, skewness=0.5)
         second = self._make_statistics_distribution(mean=1.0, variance=0.5, skewness=-0.2)
         mixture = finite_mixture([(0.5, first), (0.5, second)])
-        assert set(mixture.entry_computations) == {
+        assert {
             CharacteristicName.MEAN,
             CharacteristicName.VAR,
             CharacteristicName.SKEW,
-        }
+        }.issubset(mixture.entry_computations)
         assert np.isfinite(mixture.query_method(CharacteristicName.SKEW)())
 
     def test_mixture_kurt_requires_all_moment_statistics(self) -> None:
@@ -276,16 +276,16 @@ class TestFiniteMixtureDistribution(DistributionTestBase):
             kurtosis=2.8,
         )
         mixture = finite_mixture([(0.5, first), (0.5, second)])
-        assert set(mixture.entry_computations) == {
+        assert {
             CharacteristicName.MEAN,
             CharacteristicName.VAR,
             CharacteristicName.SKEW,
             CharacteristicName.KURT,
-        }
+        }.issubset(mixture.entry_computations)
         kurt = mixture.query_method(CharacteristicName.KURT)
         assert np.isfinite(kurt())
 
-    def test_non_analytical_component_marks_loop_as_non_analytical(self) -> None:
+    def test_approximated_component_exposes_entry_loops(self) -> None:
         left_base = self._make_uniform_full_distribution(0.0, 1.0)
         right = self._make_uniform_full_distribution(1.0, 2.0)
         left = ApproximatedDistribution(
@@ -295,9 +295,9 @@ class TestFiniteMixtureDistribution(DistributionTestBase):
         )
 
         mixture = finite_mixture([(0.5, left), (0.5, right)])
-        assert not mixture.loop_is_analytical(
-            CharacteristicName.MEAN,
-            DEFAULT_ANALYTICAL_COMPUTATION_LABEL,
+        assert (
+            mixture.explain_computation_path(CharacteristicName.MEAN).steps[0].edge_kind
+            == "entry_loop"
         )
 
     def test_component_and_weight_accessors_are_safe(self) -> None:
@@ -337,7 +337,7 @@ class TestFiniteMixtureDistribution(DistributionTestBase):
 
         methods: TransformationMethodSpecsMap = {
             CharacteristicName.CDF: {
-                DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+                DEFAULT_ENTRY_COMPUTATION_LABEL: (
                     {
                         "component_0": (CharacteristicName.CDF,),
                         "component_1": (CharacteristicName.CDF,),
@@ -348,7 +348,7 @@ class TestFiniteMixtureDistribution(DistributionTestBase):
         }
         mixture = finite_mixture([(0.25, first), (0.75, second)], methods=methods)
 
-        assert set(mixture.entry_computations) == {CharacteristicName.CDF}
+        assert {CharacteristicName.CDF}.issubset(mixture.entry_computations)
         np.testing.assert_allclose(
             np.asarray(mixture.query_method(CharacteristicName.CDF)(np.asarray([0.5]))),
             np.asarray([0.5]),

@@ -21,7 +21,7 @@ from pysatl_core.distributions.support import (
     ExplicitTableDiscreteSupport,
 )
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL,
     CharacteristicName,
     Kind,
     NumericArray,
@@ -137,7 +137,7 @@ class DistributionTestBase:
 
 
 class TestDistributionInitialization:
-    def test_distribution_accepts_unlabeled_analytical_mapping(self) -> None:
+    def test_distribution_accepts_unlabeled_entry_mapping(self) -> None:
         ppf_func = cast(Callable[[float, KwArg(Any)], float], lambda q, **_kwargs: q)
         ppf_method = AnalyticalComputation[float, float](
             target=CharacteristicName.PPF, func=ppf_func
@@ -150,15 +150,42 @@ class TestDistributionInitialization:
         )
 
         methods = distr.entry_computations[CharacteristicName.PPF]
-        assert set(methods.keys()) == {DEFAULT_ANALYTICAL_COMPUTATION_LABEL}
-        assert methods[DEFAULT_ANALYTICAL_COMPUTATION_LABEL](0.42) == pytest.approx(0.42)
+        assert set(methods.keys()) == {DEFAULT_ENTRY_COMPUTATION_LABEL}
+        assert methods[DEFAULT_ENTRY_COMPUTATION_LABEL](0.42) == pytest.approx(0.42)
 
     def test_distribution_rejects_empty_labeled_entry_computations(self) -> None:
         with pytest.raises(
             ValueError,
-            match="Characteristic 'cdf' must provide at least one analytical computation.",
+            match="Characteristic 'cdf' must provide at least one entry computation.",
         ):
             StandaloneEuclideanUnivariateDistribution(
                 kind=Kind.CONTINUOUS,
                 entry_computations={CharacteristicName.CDF: {}},
             )
+
+    def test_distribution_rejects_empty_entry_computations(self) -> None:
+        with pytest.raises(
+            ValueError, match="Distribution requires at least one entry computation"
+        ):
+            StandaloneEuclideanUnivariateDistribution(
+                kind=Kind.CONTINUOUS,
+                entry_computations={},
+            )
+
+    def test_entry_computations_are_read_only_at_both_levels(self) -> None:
+        distr = DistributionTestBase().make_uniform_ppf_distribution()
+        entries = distr.entry_computations
+
+        with pytest.raises(TypeError):
+            entries[CharacteristicName.CDF] = entries[CharacteristicName.PPF]  # type: ignore[index]
+        with pytest.raises(TypeError):
+            entries[CharacteristicName.PPF]["other"] = entries[CharacteristicName.PPF][  # type: ignore[index]
+                DEFAULT_ANALYTICAL_LABEL
+            ]
+
+    def test_entry_mapping_rejects_unknown_keys(self) -> None:
+        distr = DistributionTestBase().make_uniform_ppf_distribution()
+        with pytest.raises(KeyError):
+            _ = distr.entry_computations[CharacteristicName.CDF]
+        with pytest.raises(KeyError):
+            _ = distr.entry_computations[CharacteristicName.PPF]["unknown"]

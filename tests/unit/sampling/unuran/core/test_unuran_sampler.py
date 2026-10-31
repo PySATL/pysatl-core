@@ -14,7 +14,7 @@ __author__ = "Artem Romanyuk"
 __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
 
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -27,7 +27,7 @@ from pysatl_core.distributions.support import (
 )
 from pysatl_core.sampling.unuran.core.unuran_sampler import DefaultUnuranSampler
 from pysatl_core.sampling.unuran.method_config import UnuranMethod, UnuranMethodConfig
-from pysatl_core.types import CharacteristicName, Kind, NumericArray
+from pysatl_core.types import CharacteristicName, ComputationFunc, Kind, NumericArray
 from tests.utils.mocks import StandaloneEuclideanUnivariateDistribution
 
 
@@ -217,10 +217,17 @@ class TestResolveAvailableChars:
         assert CharacteristicName.PDF in result
         assert CharacteristicName.CDF in result
 
-    def test_returns_empty_set_when_no_entry_computations(self) -> None:
-        """A distribution with no analytical computations returns an empty set."""
+    def test_returns_empty_set_when_no_unuran_entry_computations(self) -> None:
+        """An unrelated entry characteristic is not a UNU.RAN input."""
         distr = StandaloneEuclideanUnivariateDistribution(
-            kind=Kind.CONTINUOUS, entry_computations=[], support=None
+            kind=Kind.CONTINUOUS,
+            entry_computations={
+                "custom": AnalyticalComputation(
+                    target="custom",
+                    func=cast(ComputationFunc[Any, Any], lambda x, **_options: x),
+                )
+            },
+            support=None,
         )
 
         result = DefaultUnuranSampler._resolve_available_chars(

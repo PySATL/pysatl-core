@@ -2,11 +2,11 @@
 
 These tests verify that:
 1. Fitters handle moderate array sizes without quadratic blow-up.
-2. Segment-wise PDF→CDF integration is faster than naive per-point integration.
+2. Segment-wise PDF→CDF integration work grows linearly with query-array size.
 3. Discrete fitters scale linearly with query-array size.
 
-All timing assertions use generous multipliers to avoid flaky CI
-failures while still catching O(n^2) regressions.
+Continuous integration scaling is checked with PDF evaluation counts, independently
+of CI scheduling. Other runtime checks use generous limits.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from pysatl_core.distributions.computations.discrete import (
 )
 from pysatl_core.distributions.support import ExplicitTableDiscreteSupport
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL as DEFAULT_ANALYTICAL_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL as DEFAULT_ANALYTICAL_LABEL,
     CharacteristicName,
     Kind,
     NumericArray,
@@ -119,33 +119,44 @@ class TestContinuousPerformance:
         )
 
     def test_pdf_to_cdf_segment_wise_scales_subquadratically(self) -> None:
-        """Doubling the array size should NOT quadruple the time.
+        """Doubling input size should roughly double the additional PDF work.
 
-        With segment-wise integration, time should scale roughly linearly
-        (each additional point adds one short-range quad call).
-        We allow up to 5× growth for 2× input to account for noise.
+        Count actual density evaluations through the real integrator instead of
+        comparing short wall-clock samples, which are sensitive to CI scheduling.
+        Compare increments to exclude fixed work shared by every query size.
         """
-        distr = _make_uniform_pdf_distribution()
+        pdf_evaluations = 0
+
+        def counted_pdf(x: NumericArray, /, **_options: Any) -> NumericArray:
+            nonlocal pdf_evaluations
+            pdf_evaluations += int(np.size(x))
+            return np.where((x >= 0.0) & (x <= 1.0), 1.0, 0.0)
+
+        distr = StandaloneEuclideanUnivariateDistribution(
+            kind=Kind.CONTINUOUS,
+            entry_computations={
+                CharacteristicName.PDF: AnalyticalComputation[NumericArray, NumericArray](
+                    target=CharacteristicName.PDF,
+                    func=counted_pdf,
+                )
+            },
+        )
         fitted = _fit_pdf_to_cdf_1C(distr)
+        work: list[int] = []
 
-        x_small = np.linspace(0.05, 0.95, 20)
-        x_large = np.linspace(0.05, 0.95, 40)
+        for size in (20, 40, 80):
+            x = np.linspace(0.05, 0.95, size)
+            pdf_evaluations = 0
+            result = fitted.func(x)  # type: ignore[call-arg]
+            np.testing.assert_allclose(result, x, rtol=0, atol=1e-8)
+            work.append(pdf_evaluations)
 
-        # Warm up
-        fitted.func(x_small[:2])  # type: ignore[call-arg]
-
-        _, t_small = _time_call(fitted.func, x_small)
-        _, t_large = _time_call(fitted.func, x_large)
-
-        # With linear scaling, ratio should be ~2.0.
-        # We allow up to 5.0 to avoid flakiness, but catch O(n²) where ratio ≈ 4.
-        if t_small > 0.001:  # Only check ratio if small time is measurable
-            ratio = t_large / t_small
-            assert ratio < 5.0, (
-                f"Scaling ratio {ratio:.1f}× for 2× input "
-                f"(small={t_small:.4f}s, large={t_large:.4f}s). "
-                f"Possible quadratic behavior."
-            )
+        first_increment = work[1] - work[0]
+        second_increment = work[2] - work[1]
+        assert second_increment <= 2.5 * max(first_increment, 1), (
+            f"PDF evaluation work grows too quickly for 20, 40, 80 points: {work}. "
+            "Possible quadratic behavior."
+        )
 
     def test_cdf_to_pdf_array_performance(self) -> None:
         """_fit_cdf_to_pdf_1C with 100 points should complete quickly."""

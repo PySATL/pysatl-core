@@ -158,18 +158,11 @@ class TestInterpolationApproximator(DistributionTestBase):
                     target=CharacteristicName.MEAN,
                     func=_mean,
                 ),
-                CharacteristicName.PPF: AnalyticalComputation[float, float](
-                    target=CharacteristicName.PPF,
-                    func=cast(
-                        ComputationFunc[float, float],
-                        lambda data, **_kwargs: float(data),
-                    ),
-                ),
             },
         )
         transformed = affine(source, scale=1.0)
 
-        with pytest.raises(ValueError, match="requires an analytical method"):
+        with pytest.raises(ValueError, match="requires an entry method"):
             transformed.approximate(
                 methods={
                     CharacteristicName.PDF: PDFLinearInterpolationApproximation(),

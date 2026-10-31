@@ -74,7 +74,7 @@ class TestAnalyticalComputationCache(TestBaseFamily):
         ParametricFamilyRegister.register(family)
 
         with pytest.raises(
-            ValueError, match="Distribution requires at least one analytical computation."
+            ValueError, match="Distribution requires at least one entry computation."
         ):
             family.distribution("alt", value=2.0)
 

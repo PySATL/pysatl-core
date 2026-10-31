@@ -33,6 +33,7 @@ from pysatl_core.distributions.strategies import (
     _freeze_options,
 )
 from pysatl_core.distributions.support import ContinuousSupport
+from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
 from pysatl_core.types import EvaluatorFunc, Kind
 from tests.utils.mocks import StandaloneEuclideanUnivariateDistribution
 
@@ -213,7 +214,7 @@ class TestExplainAndPathCache:
         assert len(plan.steps) == 1
         step = plan.steps[0]
         assert isinstance(step, ComputationStep)
-        assert step.edge_kind in {"analytical_loop", "transformation_loop"}
+        assert step.edge_kind in {"entry_loop"}
         assert step.target == "pdf"
         assert step.sources == ("pdf",)
 
@@ -689,6 +690,24 @@ class TestMultiEdgePaths:
 
 
 class TestNonRegistryAndErrors:
+    def test_non_registry_entry_plan_uses_entry_loop(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        reg = CharacteristicRegistry()
+        reg.add_characteristic("pdf", is_definitive=True)
+        monkeypatch.setattr(strategies_module, "characteristic_registry", lambda: reg)
+
+        method = AnalyticalComputation[Any, Any](
+            target="custom_metric", func=lambda **_options: 42.0
+        )
+        distr = LightweightDistribution(
+            distribution_type=_make_pdf_distribution().distribution_type,
+            entry_computations={"custom_metric": {"approximate": method}},
+        )
+
+        plan = distr.explain_computation_path("custom_metric")
+        assert len(plan.steps) == 1
+        assert plan.steps[0].edge_kind == "entry_loop"
+        assert distr.query_method("custom_metric") is method
+
     def test_explain_for_non_registry_analytical_characteristic(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -722,7 +741,7 @@ class TestNonRegistryAndErrors:
         assert plan.source == "custom_metric"
         assert plan.target == "custom_metric"
         assert len(plan.steps) == 1
-        assert plan.steps[0].edge_kind == "analytical_loop"
+        assert plan.steps[0].edge_kind == "entry_loop"
 
         method = strategy.query_method("custom_metric", distr)
         assert method() == pytest.approx(42.0)
