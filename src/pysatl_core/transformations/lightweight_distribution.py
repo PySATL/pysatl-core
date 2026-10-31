@@ -13,6 +13,7 @@ __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from pysatl_core.distributions.computations.computation import AnalyticalComputation
@@ -25,10 +26,13 @@ from pysatl_core.types import (
     DistributionType,
     GenericCharacteristicName,
     LabelName,
+    NormalizedTransformationMethodSpecsMap,
     ParentRole,
+    TransformationName,
 )
 
 if TYPE_CHECKING:
+    from pysatl_core.distributions.policies import ComputationPolicy
     from pysatl_core.distributions.support import Support
 
 
@@ -70,7 +74,27 @@ class LightweightDistribution(Distribution):
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
         bases: Mapping[ParentRole, LightweightDistribution] | None = None,
+        method_specs: NormalizedTransformationMethodSpecsMap | None = None,
+        transformation_name: TransformationName | None = None,
+        operation_state: Any = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
+        self._bases = MappingProxyType(dict(bases or {}))
+        self._method_specs = method_specs or MappingProxyType({})
+        self._transformation_name = transformation_name
+        self._operation_state = operation_state
+        if self._method_specs:
+            from pysatl_core.transformations.transformation_method import TransformationMethod
+
+            entry_computations = {
+                target: {
+                    name: TransformationMethod(
+                        spec=spec, owner=self, transformation=transformation_name
+                    )
+                    for name, spec in variants.items()
+                }
+                for target, variants in self._method_specs.items()
+            }
         super().__init__(
             distribution_type=distribution_type,
             entry_computations=entry_computations,
@@ -78,7 +102,8 @@ class LightweightDistribution(Distribution):
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
         )
-        self._bases = dict(bases or {})
+        if computation_policy is not None:
+            self._computation_policy = computation_policy
 
     @classmethod
     def from_distribution(cls, distribution: Distribution) -> LightweightDistribution:
@@ -125,10 +150,14 @@ class LightweightDistribution(Distribution):
             support=distribution.support,
             sampling_strategy=distribution.sampling_strategy,
             computation_strategy=distribution.computation_strategy,
-            bases={},
+            bases=getattr(distribution, "bases", {}),
+            method_specs=getattr(distribution, "method_specs", None),
+            transformation_name=getattr(distribution, "transformation_name", None),
+            operation_state=getattr(distribution, "operation_state", None),
+            computation_policy=getattr(distribution, "computation_policy", None),
         )
         memo[distribution_id] = snapshot
-        snapshot._bases = cls._collect_bases(distribution, memo)
+        snapshot._bases = MappingProxyType(cls._collect_bases(distribution, memo))
         return snapshot
 
     @classmethod
@@ -155,6 +184,22 @@ class LightweightDistribution(Distribution):
         """Get lightweight base snapshots grouped by role."""
         return self._bases
 
+    @property
+    def parent_roles(self) -> tuple[ParentRole, ...]:
+        return tuple(self._bases)
+
+    @property
+    def transformation_name(self) -> TransformationName | None:
+        return self._transformation_name
+
+    @property
+    def method_specs(self) -> NormalizedTransformationMethodSpecsMap:
+        return self._method_specs
+
+    @property
+    def operation_state(self) -> Any:
+        return self._operation_state
+
     def _clone_with_strategies(
         self,
         *,
@@ -169,6 +214,10 @@ class LightweightDistribution(Distribution):
             sampling_strategy=self._new_sampling_strategy(sampling_strategy),
             computation_strategy=self._new_computation_strategy(computation_strategy),
             bases=self._bases,
+            method_specs=self._method_specs,
+            transformation_name=self.transformation_name,
+            operation_state=self._operation_state,
+            computation_policy=self.computation_policy,
         )
 
 

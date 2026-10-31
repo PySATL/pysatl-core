@@ -20,6 +20,7 @@ from .computations.computation import (
     FitterMethod,
 )
 from .distribution import Distribution
+from .policies import ComputationPolicy
 from .registry import *
 from .registry import __all__ as _registry_all
 from .strategies import (
@@ -39,6 +40,7 @@ __all__ = [
     "EvaluatorMethod",
     # distribution
     "Distribution",
+    "ComputationPolicy",
     # strategies
     "ComputationStrategy",
     "DefaultComputationStrategy",

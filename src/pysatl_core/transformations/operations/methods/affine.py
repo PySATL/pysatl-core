@@ -32,7 +32,7 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
-    from pysatl_core.transformations.operations.distributions.affine import AffineDistribution
+    from pysatl_core.transformations.operation_state import OperationState
 
 _BASE_ROLE: ParentRole = "base"
 
@@ -43,7 +43,7 @@ def _base_requirements(*characteristics: GenericCharacteristicName) -> SourceReq
 
 
 def _make_continuous_cdf(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed CDF for a continuous base distribution."""
@@ -57,7 +57,7 @@ def _make_continuous_cdf(
 
 
 def _make_continuous_pdf(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed PDF for a continuous base distribution."""
@@ -74,7 +74,7 @@ def _make_continuous_pdf(
 
 
 def _make_continuous_ppf(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed PPF for a continuous base distribution."""
@@ -88,7 +88,7 @@ def _make_continuous_ppf(
 
 
 def _make_discrete_cdf(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed CDF for a discrete base distribution with positive scale."""
@@ -101,7 +101,7 @@ def _make_discrete_cdf(
 
 
 def _make_discrete_cdf_negative_scale(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed CDF for a discrete base distribution with negative scale."""
@@ -116,7 +116,7 @@ def _make_discrete_cdf_negative_scale(
 
 
 def _make_discrete_pmf(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed PMF for a discrete base distribution."""
@@ -129,7 +129,7 @@ def _make_discrete_pmf(
 
 
 def _make_discrete_ppf(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed PPF for a discrete base distribution."""
@@ -143,7 +143,7 @@ def _make_discrete_ppf(
 
 
 def _make_cf(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, ComplexArray]:
     """Build characteristic function for affine transformation."""
@@ -159,7 +159,7 @@ def _make_cf(
 
 
 def _make_mean(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed mean."""
@@ -172,7 +172,7 @@ def _make_mean(
 
 
 def _make_var(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed variance."""
@@ -185,7 +185,7 @@ def _make_var(
 
 
 def _make_skew(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed skewness."""
@@ -199,7 +199,7 @@ def _make_skew(
 
 
 def _make_kurt(
-    distribution: AffineDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed kurtosis."""

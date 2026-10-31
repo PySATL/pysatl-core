@@ -43,16 +43,14 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
-    from pysatl_core.transformations.operations.distributions.binary.linear import (
-        LinearBinaryDistribution,
-    )
+    from pysatl_core.transformations.operation_state import OperationState
 
 _LEFT_ROLE: ParentRole = "left"
 _RIGHT_ROLE: ParentRole = "right"
 
 
 def _make_mean(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed mean."""
@@ -69,7 +67,7 @@ def _make_mean(
 
 
 def _make_var(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed variance."""
@@ -86,7 +84,7 @@ def _make_var(
 
 
 def _make_skew(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed skewness."""
@@ -114,7 +112,7 @@ def _make_skew(
 
 
 def _make_kurt(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed raw or excess kurtosis."""
@@ -143,7 +141,7 @@ def _make_kurt(
 
 
 def _make_cf(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, ComplexArray]:
     """Build transformed characteristic function."""
@@ -163,7 +161,7 @@ def _make_cf(
 
 
 def _make_continuous_pdf(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous PDF."""
@@ -195,7 +193,7 @@ def _make_continuous_pdf(
 
 
 def _make_continuous_cdf(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous CDF."""
@@ -229,7 +227,7 @@ def _make_continuous_cdf(
 
 
 def _make_continuous_ppf_for_linear(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous PPF for linear binary operations."""

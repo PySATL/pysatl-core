@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pysatl_core.distributions.computations.computation import (
         EvaluatorMethod,
         FitterMethod,
+        SourceDomains,
     )
     from pysatl_core.types import (
         EvaluatorFunc,
@@ -61,6 +62,9 @@ class _BaseDescriptor:
         Constraint tags used for matching.
     description : str
         Human-readable summary.
+    source_domains : SourceDomains, optional
+        Pure callback declaring required source domains from the distribution,
+        target domain and resolved options. Without it, full coverage is required.
     """
 
     name: str
@@ -70,6 +74,7 @@ class _BaseDescriptor:
     computation_options: tuple[ComputationOption, ...] = ()
     constraint_tags: frozenset[str] = field(default_factory=frozenset)
     description: str = ""
+    source_domains: SourceDomains | None = field(default=None, kw_only=True)
 
     @property
     def options(self) -> tuple[_BaseOption, ...]:
@@ -215,6 +220,7 @@ class FitterDescriptor(_BaseDescriptor):
             target=self.target,
             sources=list(self.sources),
             fitter=self.fitter,
+            source_domains=self.source_domains,
         )
 
 
@@ -267,6 +273,7 @@ class EvaluatorDescriptor(_BaseDescriptor):
             target=self.target,
             sources=list(self.sources),
             evaluator=self.evaluator,
+            source_domains=self.source_domains,
         )
 
 

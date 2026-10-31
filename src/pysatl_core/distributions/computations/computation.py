@@ -18,8 +18,8 @@ __author__ = "Irina Sergeeva, Leonid Elkin, Mikhail Mikhailov"
 __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, overload, runtime_checkable
 
 from pysatl_core.types import ComputationFunc, NumericArray
@@ -33,6 +33,17 @@ if TYPE_CHECKING:
         FitterFunc,
         GenericCharacteristicName,
     )
+
+
+type SourceDomains = Callable[
+    [Distribution, tuple[float, float] | None, Mapping[str, Any]],
+    Mapping[str, tuple[float, float] | None],
+]
+"""Pure declaration of source coverage for a target domain and resolved options.
+
+``None`` requests full coverage. Missing source names, or a missing callback,
+also request full coverage. The callback must not bind or prepare computations.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +98,7 @@ class FitterMethod:
     target: GenericCharacteristicName
     sources: Sequence[GenericCharacteristicName]
     fitter: FitterFunc
+    source_domains: SourceDomains | None = field(default=None, kw_only=True)
 
     @property
     def cacheable(self) -> bool:
@@ -141,6 +153,7 @@ class EvaluatorMethod:
     target: GenericCharacteristicName
     sources: Sequence[GenericCharacteristicName]
     evaluator: EvaluatorFunc
+    source_domains: SourceDomains | None = field(default=None, kw_only=True)
 
     @property
     def cacheable(self) -> bool:

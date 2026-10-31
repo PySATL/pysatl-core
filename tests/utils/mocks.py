@@ -6,7 +6,7 @@ __license__ = "SPDX-License-Identifier: MIT"
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -74,8 +74,15 @@ class StandaloneEuclideanUnivariateDistribution(Distribution):
         sampling_strategy: SamplingStrategy | None | object = _KEEP,
         computation_strategy: ComputationStrategy | None | object = _KEEP,
     ) -> StandaloneEuclideanUnivariateDistribution:
-        # Actually a stub
-        return StandaloneEuclideanUnivariateDistribution(
-            Kind.CONTINUOUS,
+        clone = StandaloneEuclideanUnivariateDistribution(
+            cast(EuclideanDistributionType, self.distribution_type).kind,
             entry_computations=self.entry_computations,
+            support=self.support,
         )
+        new_sampling = self._new_sampling_strategy(sampling_strategy)
+        if new_sampling is not None:
+            clone._sampling_strategy = new_sampling
+        new_computation = self._new_computation_strategy(computation_strategy)
+        if new_computation is not None:
+            clone._computation_strategy = new_computation
+        return clone

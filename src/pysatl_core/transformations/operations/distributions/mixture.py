@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from pysatl_core.distributions.computations.computation import Method
 from pysatl_core.distributions.distribution import _KEEP, Distribution
 from pysatl_core.distributions.registry import characteristic_registry
 from pysatl_core.distributions.support import (
@@ -23,13 +22,12 @@ from pysatl_core.distributions.support import (
 )
 from pysatl_core.transformations.distribution import DerivedDistribution
 from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
-from pysatl_core.transformations.operations.methods._utils import _CachedDiscreteMassTable
+from pysatl_core.transformations.operation_state import OperationState
 from pysatl_core.transformations.operations.methods.mixture import (
     default_finite_mixture_transformation_methods,
 )
 from pysatl_core.transformations.transformation_method import TransformationMethod
 from pysatl_core.types import (
-    CharacteristicName,
     DistributionType,
     GenericCharacteristicName,
     Kind,
@@ -42,6 +40,7 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
+    from pysatl_core.distributions.policies import ComputationPolicy
     from pysatl_core.distributions.strategies import (
         ComputationStrategy,
         SamplingStrategy,
@@ -80,6 +79,7 @@ class FiniteMixtureDistribution(DerivedDistribution):
         methods: TransformationMethodSpecsMap | None = None,
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
         if not weighted_components:
             raise ValueError("Finite mixture requires at least one component distribution.")
@@ -97,7 +97,6 @@ class FiniteMixtureDistribution(DerivedDistribution):
         self._weights = validated_weights
         self._roles = roles
         self._role_to_index = {role: index for index, role in enumerate(roles)}
-        self._cached_discrete_mass_table: _CachedDiscreteMassTable | None = None
 
         distribution_type = self._validate_distribution_types(
             [component.distribution_type for component in component_snapshots]
@@ -113,6 +112,12 @@ class FiniteMixtureDistribution(DerivedDistribution):
 
         bases: dict[ParentRole, LightweightDistribution] = dict(
             zip(roles, component_snapshots, strict=True)
+        )
+        self._operation_state = OperationState(
+            distribution_type,
+            bases,
+            self._transform_support(distribution_type),
+            weights=tuple(float(w) for w in validated_weights),
         )
         self._transformation_methods = self._resolve_transformation_methods(
             methods=methods,
@@ -134,6 +139,7 @@ class FiniteMixtureDistribution(DerivedDistribution):
             support=self._transform_support(distribution_type),
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
+            computation_policy=computation_policy,
         )
 
     @property
@@ -192,6 +198,7 @@ class FiniteMixtureDistribution(DerivedDistribution):
             methods=self._transformation_methods,
             sampling_strategy=self._new_sampling_strategy(sampling_strategy),
             computation_strategy=self._new_computation_strategy(computation_strategy),
+            computation_policy=self.computation_policy,
         )
 
     @staticmethod
@@ -322,40 +329,11 @@ class FiniteMixtureDistribution(DerivedDistribution):
         sources: ResolvedSourceMethods,
         **options: Any,
     ) -> tuple[NumericArray, NumericArray, NumericArray]:
-        """Build normalized finite PMF table for discrete mixture."""
-        pmf_methods = {role: sources[role][CharacteristicName.PMF] for role in self.parent_roles}
-        cached = self._cached_discrete_mass_table
-        if not options and cached is not None and cached.matches(pmf_methods):
-            return cached.table
-
-        if self._discrete_points is None:
-            raise RuntimeError(
-                "Discrete finite mixture requires ExplicitTableDiscreteSupport for every component."
-            )
-
-        methods = [
-            cast(Method[NumericArray, NumericArray], pmf_methods[role]) for role in self._roles
-        ]
-        points = self._discrete_points
-        masses = np.zeros(points.shape, dtype=float)
-        for weight, method in zip(self._weights, methods, strict=True):
-            masses += float(weight) * np.asarray(method(points, **options), dtype=float)
-
-        masses = np.clip(masses, 0.0, None)
-        total = float(np.sum(masses))
-        if total <= 0.0:
-            raise RuntimeError("Discrete finite mixture produced non-positive total mass.")
-
-        masses = cast(NumericArray, masses / total)
-        cdf_values = cast(NumericArray, np.cumsum(masses, dtype=float))
-        cdf_values[-1] = 1.0
-        output = (points, masses, cdf_values)
-        if not options:
-            self._cached_discrete_mass_table = _CachedDiscreteMassTable(
-                methods=pmf_methods,
-                table=output,
-            )
-        return output
+        """Use the operation state's shared, dependency-aware finite table."""
+        return cast(
+            tuple[NumericArray, NumericArray, NumericArray],
+            self.operation_state._discrete_mass_table(sources, **options),
+        )
 
 
 def finite_mixture(
