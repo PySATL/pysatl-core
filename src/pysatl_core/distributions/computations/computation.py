@@ -249,9 +249,6 @@ class AnalyticalComputation[In, Out]:
     """
     Callable adapter used for distribution entry methods.
 
-    The historical class name does not certify an analytical derivation.
-    An entry loop records availability, without certifying analytical status.
-
     Parameters
     ----------
     target : str
