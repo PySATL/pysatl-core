@@ -84,7 +84,7 @@ class ComputationPlan:
         Characteristic the plan resolves.
     source : GenericCharacteristicName
         Starting characteristic of the plan (a self-loop characteristic
-        in :attr:`Distribution.analytical_computations`).
+        in :attr:`Distribution.entry_computations`).
     steps : tuple[ComputationStep, ...]
         Ordered sequence of steps.  For a single-loop plan there is
         exactly one step ``source -> source``; for a conversion plan
@@ -582,7 +582,7 @@ class DefaultComputationStrategy:
         if cached is not None:
             return cached
 
-        if not distr.analytical_computations:
+        if not distr.entry_computations:
             raise RuntimeError(
                 "Distribution provides no analytical computations to ground conversions."
             )
@@ -591,8 +591,8 @@ class DefaultComputationStrategy:
 
         # Non-registry characteristics: use the distribution-supplied analytical method.
         if state not in registry.declared_characteristics:
-            if state in distr.analytical_computations:
-                method = self._pick_analytical_method(state, distr.analytical_computations[state])
+            if state in distr.entry_computations:
+                method = self._pick_analytical_method(state, distr.entry_computations[state])
                 step = ComputationStep(
                     target=state,
                     sources=(state,),
@@ -627,7 +627,7 @@ class DefaultComputationStrategy:
             return plan
 
         # Otherwise: try each loop characteristic as a source.
-        for src in distr.analytical_computations:
+        for src in distr.entry_computations:
             if not view.variants(src, src):
                 continue
 
@@ -645,7 +645,7 @@ class DefaultComputationStrategy:
             return plan
 
         raise RuntimeError(
-            f"No conversion path from any characteristic in analytical_computations to '{state}'."
+            f"No conversion path from any characteristic in entry_computations to '{state}'."
         )
 
     # ------------------------------------------------------------------ #

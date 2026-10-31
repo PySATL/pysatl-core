@@ -48,7 +48,7 @@ class DGTTestBase:
 
         return StandaloneEuclideanUnivariateDistribution(
             kind=Kind.DISCRETE,
-            analytical_computations=[
+            entry_computations=[
                 AnalyticalComputation[float, float](target=CharacteristicName.PMF, func=pmf_func)
             ],
             support=support,
@@ -191,7 +191,7 @@ class TestCalculatePmfSum(DGTTestBase):
         """_calculate_pmf_sum raises RuntimeError when PMF is not registered."""
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.DISCRETE,
-            analytical_computations=[],  # No PMF
+            entry_computations=[],  # No PMF
             support=None,
         )
         setup, _, _ = self._make_dgt_setup(distr)

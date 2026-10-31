@@ -50,7 +50,7 @@ class StandaloneEuclideanUnivariateDistribution(Distribution):
     """
 
     _distribution_type: EuclideanDistributionType
-    _analytical_computations: dict[
+    _entry_computations: dict[
         GenericCharacteristicName, dict[LabelName, AnalyticalComputation[Any, Any]]
     ]
     _support: Support | None
@@ -58,15 +58,14 @@ class StandaloneEuclideanUnivariateDistribution(Distribution):
     def __init__(
         self,
         kind: Kind,
-        analytical_computations: MockAnalyticalComputations
-        | Sequence[AnalyticalComputation[Any, Any]],
+        entry_computations: MockAnalyticalComputations | Sequence[AnalyticalComputation[Any, Any]],
         support: Support | None = None,
     ) -> None:
         force_empty_analytical = False
-        if isinstance(analytical_computations, Mapping):
-            normalized_analytical: MockAnalyticalComputations = analytical_computations
+        if isinstance(entry_computations, Mapping):
+            normalized_analytical: MockAnalyticalComputations = entry_computations
         else:
-            normalized_analytical = {comp.target: comp for comp in analytical_computations}
+            normalized_analytical = {comp.target: comp for comp in entry_computations}
             if not normalized_analytical:
                 # Keep backward compatibility with legacy tests that passed an empty list.
                 normalized_analytical = {
@@ -79,11 +78,11 @@ class StandaloneEuclideanUnivariateDistribution(Distribution):
 
         super(StandaloneEuclideanUnivariateDistribution, self).__init__(
             distribution_type=EuclideanDistributionType(kind, 1),
-            analytical_computations=normalized_analytical,
+            entry_computations=normalized_analytical,
             support=support,
         )
         if force_empty_analytical:
-            self._analytical_computations = {}
+            self._entry_computations = {}
 
     def _clone_with_strategies(
         self,
@@ -94,5 +93,5 @@ class StandaloneEuclideanUnivariateDistribution(Distribution):
         # Actually a stub
         return StandaloneEuclideanUnivariateDistribution(
             Kind.CONTINUOUS,
-            analytical_computations=self.analytical_computations,
+            entry_computations=self.entry_computations,
         )

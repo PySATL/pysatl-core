@@ -53,7 +53,7 @@ class Distribution(ABC):
     ----------
     distribution_type : DistributionType
         Type information about the distribution (kind, dimension, etc.).
-    analytical_computations : Mapping
+    entry_computations : Mapping
         Distribution-provided characteristic methods.
         For non-transformed distributions every method in this mapping is
         fully analytical, so this mapping matches the set of loops with
@@ -83,7 +83,7 @@ class Distribution(ABC):
     def __init__(
         self,
         distribution_type: DistributionType,
-        analytical_computations: Mapping[
+        entry_computations: Mapping[
             GenericCharacteristicName,
             (AnalyticalComputation[Any, Any] | Mapping[LabelName, AnalyticalComputation[Any, Any]]),
         ],
@@ -98,7 +98,7 @@ class Distribution(ABC):
         ----------
         distribution_type : DistributionType
             Type information about the distribution (kind, dimension, etc.).
-        analytical_computations : Mapping
+        entry_computations : Mapping
             Distribution-provided characteristic methods.
             For non-transformed distributions these methods are fully
             analytical.
@@ -122,7 +122,7 @@ class Distribution(ABC):
         normalized_analytical: dict[
             GenericCharacteristicName, dict[LabelName, AnalyticalComputation[Any, Any]]
         ] = {}
-        for characteristic_name, methods in analytical_computations.items():
+        for characteristic_name, methods in entry_computations.items():
             if isinstance(methods, Mapping):
                 normalized_analytical[characteristic_name] = dict(methods)
             else:
@@ -140,7 +140,7 @@ class Distribution(ABC):
                     "analytical computation."
                 )
 
-        self._analytical_computations = normalized_analytical
+        self._entry_computations = normalized_analytical
         self._support = support
         self._sampling_strategy = sampling_strategy or DefaultSamplingUnivariateStrategy()
         self._computation_strategy = computation_strategy or DefaultComputationStrategy()
@@ -151,7 +151,7 @@ class Distribution(ABC):
         return self._distribution_type
 
     @property
-    def analytical_computations(
+    def entry_computations(
         self,
     ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, AnalyticalComputation[Any, Any]]]:
         """
@@ -160,7 +160,7 @@ class Distribution(ABC):
         For non-transformed distributions this mapping coincides with
         graph loops marked as ``is_analytical=True``.
         """
-        return self._analytical_computations
+        return self._entry_computations
 
     def loop_is_analytical(
         self,
@@ -185,7 +185,7 @@ class Distribution(ABC):
 
         Notes
         -----
-        Presence in ``analytical_computations`` means that a characteristic
+        Presence in ``entry_computations`` means that a characteristic
         has at least one analytical ancestor in its derivation chain.
         For non-transformed distributions these notions coincide, therefore
         this method always returns ``True``.

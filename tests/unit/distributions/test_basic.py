@@ -45,7 +45,7 @@ class DistributionTestBase:
 
         return StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.PPF: {
                     DEFAULT_ANALYTICAL_LABEL: AnalyticalComputation[NumericArray, NumericArray](
                         target=CharacteristicName.PPF,
@@ -65,7 +65,7 @@ class DistributionTestBase:
 
         return StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.CDF: {
                     DEFAULT_ANALYTICAL_LABEL: AnalyticalComputation[NumericArray, NumericArray](
                         target=CharacteristicName.CDF,
@@ -85,7 +85,7 @@ class DistributionTestBase:
 
         return StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.PDF: {
                     DEFAULT_ANALYTICAL_LABEL: AnalyticalComputation[NumericArray, NumericArray](
                         target=CharacteristicName.PDF,
@@ -112,7 +112,7 @@ class DistributionTestBase:
 
         return StandaloneEuclideanUnivariateDistribution(
             kind=Kind.DISCRETE,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.PMF: {
                     DEFAULT_ANALYTICAL_LABEL: AnalyticalComputation[NumericArray, NumericArray](
                         target=CharacteristicName.PMF,
@@ -145,20 +145,20 @@ class TestDistributionInitialization:
 
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={CharacteristicName.PPF: ppf_method},
+            entry_computations={CharacteristicName.PPF: ppf_method},
             support=ContinuousSupport(0, 1),
         )
 
-        methods = distr.analytical_computations[CharacteristicName.PPF]
+        methods = distr.entry_computations[CharacteristicName.PPF]
         assert set(methods.keys()) == {DEFAULT_ANALYTICAL_COMPUTATION_LABEL}
         assert methods[DEFAULT_ANALYTICAL_COMPUTATION_LABEL](0.42) == pytest.approx(0.42)
 
-    def test_distribution_rejects_empty_labeled_analytical_computations(self) -> None:
+    def test_distribution_rejects_empty_labeled_entry_computations(self) -> None:
         with pytest.raises(
             ValueError,
             match="Characteristic 'cdf' must provide at least one analytical computation.",
         ):
             StandaloneEuclideanUnivariateDistribution(
                 kind=Kind.CONTINUOUS,
-                analytical_computations={CharacteristicName.CDF: {}},
+                entry_computations={CharacteristicName.CDF: {}},
             )

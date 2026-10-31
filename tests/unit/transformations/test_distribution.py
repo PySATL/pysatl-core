@@ -30,7 +30,7 @@ class TestDerivedDistribution(DistributionTestBase):
             _ = derived_distribution_cls(
                 distribution_type=base.distribution_type,
                 bases={},
-                analytical_computations=base.analytical_computations,
+                entry_computations=base.entry_computations,
                 transformation_name=TransformationName.AFFINE,
             )
 
@@ -43,7 +43,7 @@ class TestApproximatedDistribution(DistributionTestBase):
         source = self.make_logistic_cdf_distribution()
         approx = ApproximatedDistribution(
             distribution_type=source.distribution_type,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.CDF: AnalyticalComputation[float, float](
                     target=CharacteristicName.CDF,
                     func=cast(ComputationFunc[float, float], _cdf),

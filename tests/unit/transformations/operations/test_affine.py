@@ -59,7 +59,7 @@ class TestAffineDistribution(DistributionTestBase):
         base = self.make_logistic_cdf_distribution()
         transformed = affine(base, scale=2.0, shift=1.0)
 
-        assert set(transformed.analytical_computations) == {CharacteristicName.CDF}
+        assert set(transformed.entry_computations) == {CharacteristicName.CDF}
         view = characteristic_registry().view(transformed)
         cdf_loop = view.variants(CharacteristicName.CDF, CharacteristicName.CDF)[
             DEFAULT_ANALYTICAL_COMPUTATION_LABEL
@@ -120,7 +120,7 @@ class TestAffineDistribution(DistributionTestBase):
 
         base = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.CDF: AnalyticalComputation[float, float](
                     target=CharacteristicName.CDF,
                     func=cast(ComputationFunc[float, float], _cdf),
@@ -159,5 +159,5 @@ class TestAffineDistribution(DistributionTestBase):
 
         transformed = affine(base, scale=2.0, shift=0.5, methods=methods)
 
-        assert set(transformed.analytical_computations) == {CharacteristicName.CDF}
+        assert set(transformed.entry_computations) == {CharacteristicName.CDF}
         assert transformed.query_method(CharacteristicName.CDF)(0.5) == pytest.approx(0.0)

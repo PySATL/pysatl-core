@@ -45,7 +45,7 @@ def get_analytical_method(
     ValueError
         If characteristic is not available analytically.
     """
-    methods = distribution.analytical_computations.get(characteristic_name)
+    methods = distribution.entry_computations.get(characteristic_name)
     if methods is None:
         raise ValueError(
             "Approximation requires an analytical method for "

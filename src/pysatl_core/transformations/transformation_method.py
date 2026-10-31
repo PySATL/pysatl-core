@@ -81,7 +81,7 @@ class TransformationMethod[In, Out](AnalyticalComputation[In, Out]):
             ``(is_present, is_analytical)`` for the first loop variant of
             the characteristic.
         """
-        methods = base.analytical_computations.get(characteristic)
+        methods = base.entry_computations.get(characteristic)
         if methods is None:
             return False, False
 

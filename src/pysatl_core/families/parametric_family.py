@@ -310,7 +310,7 @@ class ParametricFamily:
             else func,
         )
 
-    def _build_analytical_computations(
+    def _build_entry_computations(
         self, parameters: Parametrization
     ) -> dict[GenericCharacteristicName, dict[LabelName, AnalyticalComputation[Any, Any]]]:
         """
@@ -386,11 +386,11 @@ class ParametricFamily:
         parameters.validate()
         base_parameters = self.to_base(parameters)
         distribution_type = self._distr_type(base_parameters)
-        analytical_computations = self._build_analytical_computations(parameters)
+        entry_computations = self._build_entry_computations(parameters)
         return ParametricFamilyDistribution(
             family_name=self.name,
             distribution_type=distribution_type,
-            analytical_computations=analytical_computations,
+            entry_computations=entry_computations,
             parametrization=parameters,
             support=self.support_resolver(parameters),
             sampling_strategy=sampling_strategy,

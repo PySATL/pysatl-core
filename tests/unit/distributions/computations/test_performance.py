@@ -83,7 +83,7 @@ def _make_discrete_cdf_distribution() -> StandaloneEuclideanUnivariateDistributi
 
     return StandaloneEuclideanUnivariateDistribution(
         kind=Kind.DISCRETE,
-        analytical_computations={
+        entry_computations={
             CharacteristicName.CDF: {
                 DEFAULT_ANALYTICAL_LABEL: AnalyticalComputation[NumericArray, NumericArray](
                     target=CharacteristicName.CDF,

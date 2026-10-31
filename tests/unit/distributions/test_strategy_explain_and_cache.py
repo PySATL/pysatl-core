@@ -105,7 +105,7 @@ def _make_pdf_distribution() -> StandaloneEuclideanUnivariateDistribution:
     pdf_func = cast(Callable[[float, KwArg(Any)], float], lambda _x, **_o: 1.0)
     return StandaloneEuclideanUnivariateDistribution(
         kind=Kind.CONTINUOUS,
-        analytical_computations={
+        entry_computations={
             "pdf": {"default": AnalyticalComputation[float, float](target="pdf", func=pdf_func)}
         },
         support=ContinuousSupport(),
@@ -703,7 +703,7 @@ class TestNonRegistryAndErrors:
         pdf_func = cast(Callable[[float, KwArg(Any)], float], lambda _x, **_o: 1.0)
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 "pdf": {
                     "default": AnalyticalComputation[float, float](target="pdf", func=pdf_func)
                 },
@@ -785,7 +785,7 @@ class TestNonRegistryAndErrors:
 
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 "unrelated": {
                     "default": AnalyticalComputation[Any, Any](target="unrelated", func=custom_func)
                 },
@@ -864,7 +864,7 @@ class TestHyperedgePlan:
 
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 "A": {"default": AnalyticalComputation[Any, Any](target="A", func=a_func)},
                 "B": {"default": AnalyticalComputation[Any, Any](target="B", func=b_func)},
             },

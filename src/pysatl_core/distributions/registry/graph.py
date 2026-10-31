@@ -341,11 +341,11 @@ class CharacteristicRegistry:
         Notes
         -----
         Loops are only added for characteristics present in this view.
-        Each labeled computation in ``analytical_computations`` becomes one
+        Each labeled computation in ``entry_computations`` becomes one
         loop edge ``char -> char``. The loop class is selected via
         ``distr.loop_is_analytical(...)``.
         """
-        for characteristic_name, labeled_methods in distr.analytical_computations.items():
+        for characteristic_name, labeled_methods in distr.entry_computations.items():
             if characteristic_name not in present_nodes:
                 continue
 
