@@ -1,4 +1,4 @@
-"""The single source registry (C1).
+"""The single source registry.
 
 One registry maps ``source_id`` to a :class:`ValueSource`; participants are
 resolved by that id only.  Roles are not types: the same adapter instance

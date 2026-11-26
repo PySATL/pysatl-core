@@ -1,11 +1,11 @@
-"""Report stage: every status reaches the report (N6).
+"""Report stage: every status reaches the report.
 
 The reporter takes the comparator's table (never the raw store view), so
 the spread invariant verdicts are visible; it renders a deterministic text
 report (no timestamps — accuracy must stay bit-identical) and stores it.
 The per-row summary column carries the *worst* region (max abs error
-policy, min LRE), the same convention as the CLI summary (REV-21:
-"abs_err max, LRE min") — a pair is as good as its worst region.
+policy, min LRE), the same convention as the CLI summary:
+"abs_err max, LRE min" — a pair is as good as its worst region.
 """
 
 from __future__ import annotations
@@ -85,18 +85,18 @@ class Reporter:
             for metric in row.metrics:
                 rendered = ", ".join(f"{k}={v:.6g}" for k, v in metric.metrics.items())
                 lines.append(
-                    f"    {metric.characteristic}/{metric.space}/{metric.region}: "
+                    f"    {metric.characteristic}/{metric.output_scale}/{metric.region}: "
                     f"{rendered} (n={metric.n_compared}, "
                     f"missing_ref={metric.n_missing_reference}, "
                     f"excluded={metric.n_excluded}, "
                     f"invalid_subj={metric.n_invalid_subject})"
                 )
                 if metric.diagnostics:
-                    # Diagnostics (ред. 46) are rendered on their own line:
+                    # Diagnostics are rendered on their own line:
                     # same record, never reported as accuracy.
                     diag = ", ".join(f"{k}={v:.6g}" for k, v in metric.diagnostics.items())
                     lines.append(
-                        f"    {metric.characteristic}/{metric.space}/{metric.region} "
+                        f"    {metric.characteristic}/{metric.output_scale}/{metric.region} "
                         f"diagnostics: {diag}"
                     )
         lines.extend(Reporter._render_curve(curve))
@@ -104,7 +104,7 @@ class Reporter:
 
     @staticmethod
     def _render_curve(curve: SweepCurve | None) -> list[str]:
-        """Sweep curve over sort_key (К-1): empty for non-sweep groups."""
+        """Sweep curve over sort_key: empty for non-sweep groups."""
         if curve is None or not curve.axis:
             return []
         axis_text = " -> ".join(str(key) for key in curve.axis)
@@ -114,11 +114,11 @@ class Reporter:
         ]
         current_series: tuple[str, str, str, tuple[str, str]] | None = None
         for point in curve.points:
-            series = (point.characteristic, point.space, point.region, point.pair)
+            series = (point.characteristic, point.output_scale, point.region, point.pair)
             if series != current_series:
                 current_series = series
                 lines.append(
-                    f"  {point.characteristic}/{point.space}/{point.region} "
+                    f"  {point.characteristic}/{point.output_scale}/{point.region} "
                     f"[{' x '.join(point.pair)}]:"
                 )
             metrics = ", ".join(f"{k}={v:.6g}" for k, v in point.metrics.items())

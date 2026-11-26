@@ -1,40 +1,12 @@
 """Error metrics per region.
 
-Metric definitions (fixed for v1, documented policies for the edge cases
-required by the report: zero reference, support boundaries, tails):
-
-- ``abs_error`` — ``max |y - y_true|``; the obligatory metric where the
-  reference is zero (boundaries, right tail of a CDF, pdf of a uniform).
-- ``inf_norm`` — uniform norm of the relative error.  Zero-reference
-  policy: for ``y_true == 0`` the absolute error stands in for the
-  relative one (no division by zero, no overflow, loss stays visible).
-- ``lre`` — ``-log10(inf_norm)``; the number of correct decimal digits.
-  A perfect match is capped at 16.0 (no float carries more).
-- ``e1`` (ppf scenarios) — relative error of the quantile itself, with the
-  denominator floored at 1 to keep it finite near zero quantiles.
-- ``e2_true`` (ppf scenarios) — ``max |F_true(q_found) - p|``: plugging the
-  found quantile into the *reference's* CDF must return the requested
-  level (issue #124 §3.5).  Requires a compute-capable reference; points
-  where the reference CDF does not answer (non-finite ``F_true``) are
-  excluded from the maximum and counted in
-  ``diagnostics['e2_true_unanswered']`` — a NaN never becomes a metric
-  (a false number is worse than an absent one).
-
-Diagnostics (:class:`~pysatl_core_bench.accuracy.dto.MetricRecord.diagnostics`)
-carry numbers that are *not* accuracy against the reference:
-
-- ``e2_self_consistency`` (ppf scenarios) — the former ``e2``:
-  ``max |F_subj(q_found) - p|``, the internal ppf->cdf consistency of the
-  subject.  It involves no reference at all, so it lives outside the
-  accuracy metrics (решение ред. 46: two metrics instead of one).
-- ``e2_self_consistency_unanswered`` / ``e2_true_unanswered`` — counts of
-  follow-up points excluded from the respective maxima.
-
-The framework guarantees diagnostic key names never collide with metric
-key names (``e2_self_consistency`` prefix vs the accuracy keys).
-
-Partial reference coverage is still a measurement (D6): metrics run over
-the covered points and holes are counted in ``n_missing_reference``.
+Fixed v1 metric set with documented edge-case policies: ``abs_error``,
+``inf_norm`` (the zero-reference policy substitutes the absolute error for
+the relative one), ``lre`` (capped at 16.0), and the ppf metrics ``e1`` /
+``e2_true``.  Diagnostics (``e2_self_consistency`` and the unanswered
+counts) carry numbers that are *not* accuracy against the reference;
+partial reference coverage is still a measurement, with holes counted and
+enumerated in the excluded-points dictionary.
 """
 
 from __future__ import annotations
@@ -51,10 +23,17 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pysatl_core.types import CharacteristicName
-from pysatl_core_bench.accuracy.dto import MetricRecord
+from pysatl_core_bench.accuracy.dto import (
+    EXCLUSION_INVALID_SUBJECT,
+    EXCLUSION_MISSING_REFERENCE,
+    EXCLUSION_SINGULARITY,
+    ExcludedPoint,
+    MetricRecord,
+)
+from pysatl_core_bench.accuracy.errors import FrameworkDefect
 from pysatl_core_bench.accuracy.scenarios.grid import Grid
 from pysatl_core_bench.accuracy.scenarios.spec import AccuracyQuery
-from pysatl_core_bench.accuracy.types import PROBABILITY_SPACE
+from pysatl_core_bench.accuracy.types import PROBABILITY_SCALE
 
 Float64Array = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
@@ -93,6 +72,18 @@ class MetricsEvaluator:
         """
         y = np.asarray(subject_values, dtype=np.float64).ravel()
         y_true = np.asarray(reference_values, dtype=np.float64).ravel()
+        if y.size != grid.points.size or y_true.size != grid.points.size:
+            # The values are grid-bound by pipeline contract (a source
+            # answers per point of the grid it was handed); a misaligned
+            # array cannot be attributed to coordinates, so the
+            # dictionary would be fiction.  Sources returning wrong-length
+            # arrays are a framework defect, not a measurement outcome.
+            msg = (
+                "metric evaluation contract violated: subject/reference value arrays "
+                f"must align with the grid points ({y.size} / {y_true.size} values "
+                f"for {grid.points.size} points)"
+            )
+            raise FrameworkDefect(msg)
         missing = (
             np.zeros(y.shape, dtype=bool)
             if missing_reference is None
@@ -107,19 +98,21 @@ class MetricsEvaluator:
             bad = ~np.isfinite(y) | ~np.isfinite(y_true)
         compared = ~(missing | excluded | bad)
         # Reference non-finiteness is already counted by the missing mask;
-        # the non-finite *subject* values would otherwise vanish silently
-        # (REV-5, no silence): they get their own counter.
-        n_invalid_subject = int((~np.isfinite(y) & ~missing & ~excluded).sum())
+        # the non-finite *subject* values would otherwise vanish silently:
+        # they get their own counter.
+        subject_invalid = ~np.isfinite(y) & ~missing & ~excluded
+        n_invalid_subject = int(subject_invalid.sum())
 
         record = MetricRecord(
             characteristic=str(query.characteristic),
-            space=grid.region.space,
+            output_scale=grid.region.output_scale,
             region=grid.region.name,
             grid_hash=grid.grid_hash,
             n_missing_reference=int(missing.sum()),
             n_excluded=int(excluded.sum()),
             n_compared=int(compared.sum()),
             n_invalid_subject=n_invalid_subject,
+            excluded_points=self._excluded_points(grid.points, missing, excluded, subject_invalid),
         )
         if not compared.any():
             return record
@@ -133,7 +126,7 @@ class MetricsEvaluator:
             "abs_error": float(diff.max()),
             "inf_norm": float(relative.max()),
         }
-        # REV-5: the 16-digit cap applies to any inf_norm below 1e-16,
+        # the 16-digit cap applies to any inf_norm below 1e-16,
         # not only to the exact zero.
         metrics["lre"] = (
             LRE_CAP if metrics["inf_norm"] < 10.0**-LRE_CAP else -math.log10(metrics["inf_norm"])
@@ -156,6 +149,32 @@ class MetricsEvaluator:
             record = replace(record, metrics=metrics)
         return record
 
+    @staticmethod
+    def _excluded_points(
+        points: Float64Array,
+        missing: BoolArray,
+        excluded: BoolArray,
+        subject_invalid: BoolArray,
+    ) -> tuple[ExcludedPoint, ...]:
+        """excluded-points dictionary of one cell: coordinate + reason tag per point.
+
+        Only *inside-support* points land here (the grid never carries
+        out-of-support points); the reason tag is the name of the counter
+        that aggregates the same fact, so the dictionary and the counters
+        cannot drift apart.  A point both missing at the reference and
+        invalid at the subject is tagged ``n_missing_reference`` — the
+        reference hole explains the non-comparison on its own.
+        """
+        entries: list[ExcludedPoint] = []
+        for x, miss, excl, invalid in zip(points, missing, excluded, subject_invalid, strict=True):
+            if miss:
+                entries.append(ExcludedPoint(float(x), EXCLUSION_MISSING_REFERENCE))
+            elif excl:
+                entries.append(ExcludedPoint(float(x), EXCLUSION_SINGULARITY))
+            elif invalid:
+                entries.append(ExcludedPoint(float(x), EXCLUSION_INVALID_SUBJECT))
+        return tuple(entries)
+
     def _fill_ppf_followups(
         self,
         metrics: dict[str, float],
@@ -171,9 +190,9 @@ class MetricsEvaluator:
         Both follow-ups make sense only on probability levels (the levels
         axis of a ppf grid *is* the probability axis); a follow-up that
         answers non-finitely at some compared point is excluded from its
-        maximum and counted — silence and NaN are both dishonest (REV-5).
+        maximum and counted — silence and NaN are both dishonest.
         """
-        if grid.region.space != PROBABILITY_SPACE:
+        if grid.region.output_scale != PROBABILITY_SCALE:
             return
         levels = np.asarray(grid.points, dtype=np.float64).ravel()
         if subject_cdf_followup is not None:

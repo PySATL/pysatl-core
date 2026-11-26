@@ -1,58 +1,43 @@
 """Run accuracy scenarios from ``benchmarks/scenarios`` against pysatl-core.
 
 Every run persists its artifacts (default storage: ``benchmark_results/run-
-<timestamp>/`` in the repository root, override with ``--out DIR``) and
-renders a human-readable ``SUMMARY.md`` at the storage root — the single
-entry point to read a run: one column-aligned table per scenario file, one
-row per participant pair.  The console stays a brief progress log; the full
-picture lives in the storage.
+<timestamp>/``, override with ``--out DIR``) and renders a human-readable
+``SUMMARY.md`` at the storage root; the console stays a brief progress log.
 
-Two commands (from the repository root; poetry installs both packages):
+    poetry run python benchmarks/run_accuracy.py --smoke   # pipeline health check
+    poetry run python benchmarks/run_accuracy.py --all     # every scenario file
 
-    # smoke mode — quick pipeline health check with expected outcomes:
-    poetry run python benchmarks/run_accuracy.py --smoke
-
-    # run every scenario file in benchmarks/scenarios/:
-    poetry run python benchmarks/run_accuracy.py --all
-
-    # additional controls:
-    poetry run python benchmarks/run_accuracy.py --smoke --out /tmp/out
-    poetry run python benchmarks/run_accuracy.py --all S1.4   # + substring filter
-    poetry run python benchmarks/run_accuracy.py --list       # what would run
-
-The registry carries three kinds of reference sides: a runnable scipy
-wrapper (``reference_sources.scipy_norm_source``), its on-demand caching
-variant, and the mpmath-generated production tables
-(``reference_tables/`` loaded as ``PrecomputedTable``).
-
-Smoke mode (08_smoke_scenarios §1): the canonical smoke set — the
-repository scenarios plus the drop-in smoke files (S1.0 minimal,
-S1.6/S1.7/S3.1, NEG1–NEG5) — is run and *verified against expectations*:
-positive files must come out ``measured`` with per-region metrics, each
-negative file must show exactly its expected honest status (NEG2 also
-carries the ``degenerate_comparison`` validator note).  A file rejected
-at expansion/load is a smoke failure (§1.4).  Exit code: 0 — pipeline
-healthy; 2 — an expectation is violated (measurement broken).  Without
-``--smoke`` the batch prints reports and applies the А-15 exit rule:
-``failed``/``invalid_reference`` → 2, honest outcomes → 0.
-
-Minimal scenario files (ред. 35): ``schema_version``, ``comparison_group``
-and ``scenario_id`` are optional — a file that declares none of them gets
-its file stem injected as the comparison group here, before expansion.
+``--smoke`` verifies each file of the canonical smoke set against its
+expected outcome (exit 0 = healthy, 2 = an expectation is violated, a file
+rejected at expansion/load included); ``--all`` applies the plain exit rule
+(``failed``/``invalid_reference`` -> 2, honest outcomes -> 0).  Additional
+controls: a file-name substring filter, ``--list``, ``--clean``, ``--out``.
+A file that declares neither ``schema_version``/``comparison_group``/
+``scenario_id`` gets its file stem injected as the comparison group before
+expansion.
 """
 
 from __future__ import annotations
 
+__author__ = "Fedor Myznikov"
+__copyright__ = "Copyright (c) 2025 PySATL project"
+__license__ = "SPDX-License-Identifier: MIT"
+
 import argparse
 import json
 import os
+import shutil
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-try:  # REV-5: script and module invocations both work
-    from benchmarks.reference_sources import mpmath_table_sources, scipy_norm_source
+try:  # script and module invocations both work
+    from benchmarks.reference_sources import (
+        mpmath_table_sources,
+        scipy_exponential_source,
+        scipy_norm_source,
+    )
 except ModuleNotFoundError:  # pragma: no cover - script invocation
     # As a plain script, sys.path[0] is benchmarks/ itself, so the package
     # prefix is unavailable; resolve the sibling module dynamically instead
@@ -62,6 +47,7 @@ except ModuleNotFoundError:  # pragma: no cover - script invocation
     _reference_sources: Any = importlib.import_module("reference_sources")
     mpmath_table_sources = _reference_sources.mpmath_table_sources
     scipy_norm_source = _reference_sources.scipy_norm_source
+    scipy_exponential_source = _reference_sources.scipy_exponential_source
 
 from pysatl_core_bench import (
     AccuracyResult,
@@ -77,7 +63,7 @@ from pysatl_core_bench.accuracy.errors import FrameworkDefect, ScenarioRejected
 
 SCENARIO_DIR = Path(__file__).parent / "scenarios"
 
-# Canonical smoke set (08_smoke_scenarios §3) → expected pair status.
+# Canonical smoke set → expected pair status.
 # Every file of the set participates in ``--smoke``; the expectation is
 # checked against every result row of the file's group.
 SMOKE_EXPECTATIONS: dict[str, Status] = {
@@ -89,6 +75,10 @@ SMOKE_EXPECTATIONS: dict[str, Status] = {
     "S1.5_normal_cdf_mpmath_table.json": Status.MEASURED,
     "S1.6_normal_ppf.json": Status.MEASURED,
     "S1.7_normal_cdf_survival.json": Status.MEASURED,
+    "S1.8_normal_lpdf.json": Status.MEASURED,
+    "S1.9_explicit_points.json": Status.MEASURED,
+    "S1.10_tail_policy.json": Status.MEASURED,
+    "S1.11_invariant_check.json": Status.MEASURED,
     "S3.1_symmetric_agreement.json": Status.MEASURED,
     "sweep_normal_cdf_npoints.json": Status.MEASURED,
     "chain_normal_cdf_sigma.json": Status.MEASURED,
@@ -104,10 +94,11 @@ def build_registry() -> SourceRegistry:
     registry = SourceRegistry()
     registry.register(PySATLAdapter())
     registry.register(scipy_norm_source())
+    registry.register(scipy_exponential_source())
     registry.register(OnDemandComputer(scipy_norm_source(), source_id="on-demand-scipy-norm"))
     for table_source in mpmath_table_sources():
         if table_source.source_id in registry:
-            # REV-5 (no silence): two tables of one characteristic (e.g.
+            # no silence: two tables of one characteristic (e.g.
             # sigma=1 and sigma=2 files) would silently replace each other.
             msg = f"duplicate source_id {table_source.source_id!r} in the reference tables"
             raise FrameworkDefect(msg)
@@ -116,11 +107,11 @@ def build_registry() -> SourceRegistry:
 
 
 def _check_smoke_expectation(path_name: str, results: list[Any], rejected: str | None) -> list[str]:
-    """Verify one smoke file against its expected outcome (§1 criteria)."""
+    """Verify one smoke file against its expected outcome."""
     expected = SMOKE_EXPECTATIONS[path_name]
     problems: list[str] = []
     if rejected is not None:
-        problems.append(f"rejected at load (§1.4): {rejected}")
+        problems.append(f"rejected at load: {rejected}")
         return problems
     if not results:
         problems.append("no results produced")
@@ -159,11 +150,11 @@ def _pair_brief(result: AccuracyResult) -> tuple[str, str]:
 def _render_md_table(headers: list[str], rows: list[list[str]]) -> list[str]:
     """Render one markdown table whose plain-text form is column-aligned.
 
-    The width of every column fits both its header cell ("название") and
-    every data cell implementing that name — the largest of them, so the
-    cells of one column carry matching sizes and every line of the table
-    has the same length.  Renderers see the same table as before; the raw
-    text stops being ragged.
+    The width of every column fits both its header cell and every data
+    cell implementing that name — the largest of them, so the cells of one
+    column carry matching sizes and every line of the table has the same
+    length.  Renderers see the same table as before; the raw text stops
+    being ragged.
     """
     widths = [
         max([len(header), *[len(row[i]) for row in rows]]) for i, header in enumerate(headers)
@@ -189,7 +180,7 @@ def _write_summary_md(
     One section per scenario file, one row per participant pair; statuses,
     worst-region metrics and validator notes are all resolved here, so the
     reader never has to open the per-pair JSON artifacts.  Tables are
-    column-aligned (ред. 55): header names and the data implementing them
+    column-aligned: header names and the data implementing them
     share the column width, so the summary reads as a table in plain text.
     """
     lines: list[str] = [
@@ -258,6 +249,11 @@ def main() -> int:
         action="store_true",
         help="run every scenario file (the default without --smoke)",
     )
+    mode.add_argument(
+        "--clean",
+        action="store_true",
+        help="remove the results storage and exit: the default benchmark_results/ or the --out DIR",
+    )
     parser.add_argument(
         "--out",
         default=None,
@@ -272,6 +268,17 @@ def main() -> int:
         help="print the scenario files that would run and exit",
     )
     args = parser.parse_args()
+
+    if args.clean:
+        # Maintenance mode: the storage accumulates timestamped run dirs,
+        # so an explicit wipe command replaces manual directory surgery.
+        root = Path(args.out) if args.out is not None else Path("benchmark_results")
+        if not root.exists():
+            print(f"nothing to clean: {root} does not exist")
+            return 0
+        shutil.rmtree(root)
+        print(f"cleaned the results storage: {root}")
+        return 0
 
     if args.smoke:
         files = [
@@ -302,13 +309,12 @@ def main() -> int:
 
     registry = build_registry()
 
-    # Prepare is orchestrated by the runner (R41-1): the CLI only reads the
+    # Prepare is orchestrated by the runner: the CLI only reads the
     # file, applies the minimal-file naming rule (file stem as the group)
     # and hands the raw dict to run_group_raw — expansion, loading and the
     # whole measurement cycle live inside the runner.  A ScenarioRejected
     # (from expansion or load) is a scenario defect: reported and skipped,
-    # it does not abort the batch and does not flip the exit code
-    # (08_smoke_scenarios §1.5, REV-5).
+    # it does not abort the batch and does not flip the exit code.
     broken = False
     smoke_failures: list[tuple[str, list[str]]] = []
     file_reports: list[tuple[str, str, list[AccuracyResult]]] = []
@@ -322,17 +328,17 @@ def main() -> int:
                 smoke_failures.append((path.name, [f"not JSON: {exc}"]))
             rejected_files.append((path.name, f"not JSON: {exc}"))
             continue
-        # Minimal-file rule (ред. 35): a file that declares neither
+        # Minimal-file rule: a file that declares neither
         # scenario_id nor comparison_group is named by its file stem.
         if "scenario_id" not in raw and "comparison_group" not in raw:
             raw["comparison_group"] = path.stem
         # One store (and one runner) per file; the scenarios of the file run
-        # as one group (REV-16): the store is written once, after the whole
+        # as one group: the store is written once, after the whole
         # group's invariant spread, so rows and report agree by construction.
         store = ResultsStore(root=out_root)
         runner = AccuracyRunner(registry, store)
         try:
-            # R41-1: expansion and loading happen inside the runner; the
+            # Expansion and loading happen inside the runner; the
             # raw dict never leaves the Prepare pipeline, and there is no
             # buffer of expanded variants between expander and loader.
             results = runner.run_group_raw(raw, before_scenario=reset_core_state)
@@ -367,7 +373,7 @@ def main() -> int:
             raise FrameworkDefect(msg)
 
     # The console stays a progress log; the full human-readable picture is
-    # the SUMMARY.md at the storage root (REV-21).
+    # the SUMMARY.md at the storage root.
     summary_path = _write_summary_md(
         out_root, "smoke" if args.smoke else "all", file_reports, rejected_files
     )

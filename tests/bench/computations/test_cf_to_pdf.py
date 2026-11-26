@@ -7,6 +7,10 @@ library's fitter registry through its public ``register`` API.
 
 from __future__ import annotations
 
+__author__ = "Fedor Myznikov"
+__copyright__ = "Copyright (c) 2025 PySATL project"
+__license__ = "SPDX-License-Identifier: MIT"
+
 import numpy as np
 import pytest
 

@@ -4,13 +4,17 @@ Pins two things that unit tests of single stages do not:
 
 1. the canonical smoke set of ``benchmarks/run_accuracy.py`` covers every
    scenario file shipped in ``benchmarks/scenarios/`` and every smoke
-   expectation is confirmed by a real end-to-end run (08_smoke_scenarios §1);
+   expectation is confirmed by a real end-to-end run;
 2. a persisted run (``ResultsStore`` with a root) writes plain, strictly
-   parseable JSON — REV-20: nested ``mappingproxy`` of frozen-DTO dict
+   parseable JSON — nested ``mappingproxy`` of frozen-DTO dict
    fields must never leak into the artifacts.
 """
 
 from __future__ import annotations
+
+__author__ = "Fedor Myznikov"
+__copyright__ = "Copyright (c) 2025 PySATL project"
+__license__ = "SPDX-License-Identifier: MIT"
 
 import json
 from collections.abc import Generator
@@ -24,6 +28,7 @@ from benchmarks.run_accuracy import (
     SMOKE_EXPECTATIONS,
     _check_smoke_expectation,
     build_registry,
+    main,
 )
 from pysatl_core_bench import (
     AccuracyRunner,
@@ -53,14 +58,14 @@ def test_smoke_set_files_exist() -> None:
 
 
 def _prepare(raw: dict[str, Any], stem: str) -> dict[str, Any]:
-    # Minimal-file rule (ред. 35): same injection as run_accuracy.main().
+    # Minimal-file rule: same injection as run_accuracy.main.
     if "scenario_id" not in raw and "comparison_group" not in raw:
         raw["comparison_group"] = stem
     return raw
 
 
 def _run_file(path: Path, registry: Any, store: ResultsStore) -> list[Any]:
-    # R41-1: the CLI hands the raw dict to the runner; expansion and loading
+    # The CLI hands the raw dict to the runner; expansion and loading
     # are orchestrated inside run_group_raw (no variant buffer in the CLI).
     raw = json.loads(path.read_text(encoding="utf-8"))
     return AccuracyRunner(registry, store).run_group_raw(
@@ -76,7 +81,7 @@ def smoke_registry() -> Generator[Any, None, None]:
 
 
 def test_full_smoke_pipeline_confirms_every_expectation(smoke_registry: Any) -> None:
-    """End-to-end §1: every smoke file reaches exactly its expected status."""
+    """End-to-end: every smoke file reaches exactly its expected status."""
     for path in _scenario_files():
         store = ResultsStore()
         results = _run_file(path, smoke_registry, store)
@@ -85,7 +90,7 @@ def test_full_smoke_pipeline_confirms_every_expectation(smoke_registry: Any) -> 
 
 
 def test_persisted_artifacts_are_strict_json(smoke_registry: Any, tmp_path: Path) -> None:
-    """REV-20: persisted result/report/sidecar files are plain parseable JSON.
+    """Persisted result/report/sidecar files are plain parseable JSON.
 
     The PySATL plan dump carries nested ``mappingproxy`` values; a shallow
     ``dict(...)`` in ``to_json_dict`` does not unfold them, so the store's
@@ -102,3 +107,21 @@ def test_persisted_artifacts_are_strict_json(smoke_registry: Any, tmp_path: Path
     for artifact in files:
         payload = json.loads(artifact.read_text(encoding="utf-8"))
         assert isinstance(payload, dict)
+
+
+def test_clean_mode_wipes_the_storage(tmp_path: Path, capsys: Any, monkeypatch: Any) -> None:
+    """--clean is the storage maintenance command: it removes the whole
+    results storage (default ``benchmark_results/`` or the ``--out DIR``)
+    and exits; a missing storage is not an error."""
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    (storage / "SUMMARY.md").write_text("# run", encoding="utf-8")
+    (storage / "run-20260101-000000").mkdir()
+    monkeypatch.setattr("sys.argv", ["run_accuracy.py", "--clean", "--out", str(storage)])
+    assert main() == 0
+    assert not storage.exists()
+    assert "cleaned the results storage" in capsys.readouterr().out
+
+    monkeypatch.setattr("sys.argv", ["run_accuracy.py", "--clean", "--out", str(storage)])
+    assert main() == 0
+    assert "nothing to clean" in capsys.readouterr().out

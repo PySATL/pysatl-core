@@ -2,9 +2,9 @@
 
 Special points are *predicted by the framework*, never declared in the
 scenario JSON and never taken from the output of the measured
-implementation (N1).  V1 rules: support boundaries from the public API
-plus curated per-family knowledge; the numerical fallback against a
-trusted reference is deliberately deferred.
+implementation. V1 rules: support boundaries from the public API plus
+curated per-family knowledge; the prediction carries no completeness
+guarantee — a point the framework missed is a measurement blind spot.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ class SpecialPointDetector:
     def detect(
         self, distribution: DistributionSpec, support: SupportBounds | None
     ) -> list[SpecialPoint]:
-        """Predict special points of the scenario distribution (ред. 40).
+        """Predict special points of the scenario distribution.
 
         The signature takes the distribution spec (not a participant, not a
         library distribution object) because the runner never holds a
@@ -71,11 +71,11 @@ class SpecialPointDetector:
         """Curated rules for known builtin families (v1)."""
         parameters = parameters or {}
         left = support.left if support else -math.inf
-        # REV-5: exact comparison — the boundary value comes from the public
+        # exact comparison — the boundary value comes from the public
         # support API of Core (an exact constant), and isclose with its
         # default tolerance would declare "support at 0" for a support at
         # 1e-10.  The gamma shape lookup ignores ``parametrization`` — a
-        # documented v1 heuristic (see 08_smoke_scenarios §2.3).
+        # documented v1 heuristic.
         if family == "Exponential" and left == 0.0:
             return [SpecialPoint(0.0, KIND_PDF_JUMP, SOURCE_CURATED)]
         if family == "Gamma" and left == 0.0:

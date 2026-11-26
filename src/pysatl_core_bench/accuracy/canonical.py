@@ -4,11 +4,9 @@ Every hash in the framework is computed over a *canonical* representation:
 key order is normalized, all numbers are represented uniformly, and floats
 are serialized through their exact hexadecimal form.  Without this, two
 equivalent configurations could produce different hashes and a cached state
-could miss on an equivalent input.
-
-Adopted detail of the joinability decision (D1): ``grid_hash`` is computed
-over the *sorted* point set, each point rendered with ``float.hex()``, so
-two grids agree iff they contain the same points.
+could miss on an equivalent input.  ``grid_hash`` is computed over the
+*sorted* point set, each point rendered with ``float.hex()``, so two grids
+agree iff they contain the same points.
 """
 
 from __future__ import annotations
@@ -33,7 +31,7 @@ __all__ = ["canonical_json", "frozen_mapping", "grid_hash", "values_hash", "cont
 
 
 def frozen_mapping(value: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Recursively freeze a JSON-like mapping (REV-20).
+    """Recursively freeze a JSON-like mapping.
 
     A ``frozen`` dataclass with a ``dict`` field is only *shallowly*
     immutable: nothing in the framework mutates these mappings, but a
@@ -70,7 +68,7 @@ def _canonicalize(value: Any) -> Any:
         if not math.isfinite(value):
             msg = f"non-finite value {value!r} cannot be canonicalized"
             raise ValueError(msg)
-        return value + 0.0  # REV-3: -0.0 and 0.0 hash identically
+        return value + 0.0  # -0.0 and 0.0 hash identically
     if isinstance(value, np.integer):
         return float(value)
     if isinstance(value, np.floating):
@@ -82,7 +80,7 @@ def _canonicalize(value: Any) -> Any:
             str(k): _canonicalize(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
         }
     if isinstance(value, Mapping):
-        # REV-20: frozen DTO mapping fields (MappingProxyType) hash exactly
+        # frozen DTO mapping fields (MappingProxyType) hash exactly
         # like their plain-dict content — freezing must not change identity.
         return {
             str(k): _canonicalize(v) for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))

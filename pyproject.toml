@@ -163,19 +163,19 @@ warn_return_any = false
 implicit_reexport = true
 
 [tool.pytest.ini_options]
-addopts = "-q --cov=pysatl_core --cov=pysatl_core_bench --cov-report=term-missing"
 testpaths = [ "tests" ]
 pythonpath = [ "src" ]
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = false
-exclude_lines = [
-  "pragma: no cover",
-  "if __name__ == .__main__.:",
-]
+addopts = "-q --cov=pysatl_core --cov=pysatl_core_bench --cov-report=term-missing"
 
 [tool.coverage.run]
 source = [ "pysatl_core", "pysatl_core_bench" ]
 branch = true
 parallel = true
+
+[tool.coverage.report]
+exclude_lines = [
+  "if __name__ == .__main__.:",
+  "pragma: no cover",
+]
+skip_covered = false
+show_missing = true

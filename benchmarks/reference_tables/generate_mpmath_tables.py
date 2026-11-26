@@ -1,35 +1,28 @@
 """Generate production reference tables with mpmath (high precision).
 
 The tables are loaded by the accuracy framework as ``TableLookupSource``
-services over ``PrecomputedTable`` data: ``library``/``library_version``/``dps``/
-``table_hash`` become the
-provenance of the reference side, and ``coverage_tol = 0`` means every
-grid point must be matched exactly.
+services over ``PrecomputedTable`` data: provenance (``library``,
+``library_version``, ``dps``, ``table_hash``) travels with the data and
+``coverage_tol = 0`` demands exact point matches.  The grid lattice is
+chosen so the shipped scenarios' linspace grids are covered exactly
+(``x = m * 2**-7`` for ``|x| <= 13``, see ``scenarios.grid``).
 
-Grid lattice.  The framework resolves an unbounded region side against an
-infinite support with ``TAIL_EXTENSION = 10`` (``scenarios.grid``), so the
-shipped scenarios (regions ``[-3, 3]`` plus tails) produce
-``numpy.linspace`` grids inside ``[-13, 13]``.  With ``n_points = 2^k + 1``
-their step is ``length / 2^k``, i.e. every point is an exact multiple of
-``2^-7`` on this range.  The default lattice therefore is
-``x = m * 2**-7`` for ``|x| <= 13``; a table built on it covers those
-grids *exactly* (``coverage_tol = 0`` is honest, nearest-neighbor
-interpolation is never involved).
-
-Usage (from the repository root, after ``poetry install --with dev`` —
-both packages, ``pysatl_core`` and ``pysatl_core_bench``, are listed in
-``tool.poetry.packages`` and land in the venv):
+Usage (from the repository root, after ``poetry install --with dev``):
 
     poetry run python benchmarks/reference_tables/generate_mpmath_tables.py
     poetry run python benchmarks/reference_tables/generate_mpmath_tables.py \
         --characteristics pdf,cdf,sf --dps 50
 
-Values are computed with mpmath at ``--dps`` significant digits and
-rounded once to float64 (the best representable reference); the script
-prints the max deviation against scipy.stats.norm as a sanity check.
+Values are computed at ``--dps`` significant digits and rounded once to
+float64; the script prints the max deviation against scipy.stats.norm as a
+sanity check.
 """
 
 from __future__ import annotations
+
+__author__ = "Fedor Myznikov"
+__copyright__ = "Copyright (c) 2025 PySATL project"
+__license__ = "SPDX-License-Identifier: MIT"
 
 import argparse
 import importlib
@@ -79,7 +72,7 @@ def build_table(
     m_max = int(round(half_width / step))
     points = np.arange(-m_max, m_max + 1, dtype=np.float64) * step
     mp_mu, mp_sigma = mp.mpf(str(mu)), mp.mpf(str(sigma))
-    # REV-5: scoped precision — the global mp.dps is not mutated.
+    # scoped precision — the global mp.dps is not mutated.
     with mp.workdps(dps):
         values = np.asarray(
             [
@@ -90,7 +83,7 @@ def build_table(
         )
     return PrecomputedTable(
         characteristic=characteristic,
-        space=_SPACES[characteristic],
+        output_scale=_SPACES[characteristic],
         points=points,
         values=values,
         library="mpmath",
@@ -149,12 +142,12 @@ def main() -> int:
         )
         path = args.out / f"normal_{characteristic}_mu{args.mu:g}_sigma{args.sigma:g}.json"
         path.write_text(
-            json.dumps(table.to_json_dict(), separators=(",", ":"), ensure_ascii=True),
+            json.dumps(table.to_json_dict(), separators=(",", ":"), ensure_ascii=True) + "\n",
             encoding="utf-8",
         )
         # round-trip guard: the file must load back to the same table_hash
         reloaded = PrecomputedTable.from_json(path)
-        if reloaded.table_hash != table.table_hash:  # REV-5: survives python -O
+        if reloaded.table_hash != table.table_hash:  # survives python -O
             msg = f"table round-trip hash mismatch: {path}"
             raise FrameworkDefect(msg)
         deviation = sanity_against_scipy(reloaded)

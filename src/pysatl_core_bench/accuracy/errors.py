@@ -1,26 +1,14 @@
 """Exception hierarchy of the accuracy benchmarking model.
 
-Rules (framework conventions):
-
-- *Pipeline states* (e.g. a rejected scenario) are exceptions; the run never
-  starts.  They are never reported as result statuses.
-- *Outcome statuses* of a pair are values of :class:`~pysatl_core_bench.accuracy.types.Status`,
-  never exceptions.
-- Exceptions escaping a source call are treated as data/execution defects
-  and mapped to a result status by the runner.  The mapping depends on the
-  stage where the exception escaped: at *assess* time the runner cannot yet
-  distinguish a broken source from an unservable configuration, so the
-  readiness layer collapses both into ``UNAVAILABLE`` and the per-role
-  readiness map applies (reference -> ``invalid_reference``, subject ->
-  ``unsupported_configuration`` — the crash detail travels in the verdict
-  reason and reaches ``status_explanation``).  At *prepare/evaluate* time
-  the failure is definitely execution: a crash of the measured (subject)
-  side becomes ``Status.FAILED``, a crash of the reference side becomes
-  ``Status.INVALID_REFERENCE``.  The same role rule applies to a quantile
-  follow-up crashing inside metric evaluation (ред. 46): the subject CDF
-  follow-up (``e2_self_consistency``) is ``failed``, the reference CDF
-  follow-up (``e2_true``) is ``invalid_reference``.  Genuine framework bugs
-  raise :class:`FrameworkDefect` and propagate.
+Pipeline states (e.g. a rejected scenario) are exceptions — the run never
+starts and the state is never reported as a result status; outcome statuses
+are values of :class:`~pysatl_core_bench.accuracy.types.Status`, never
+exceptions.  Exceptions escaping a source call are data/execution defects
+mapped to a status by the runner: at *assess* time both a broken source and
+an unservable configuration collapse into ``UNAVAILABLE`` readiness and the
+per-role readiness map applies, at *prepare/evaluate* time a subject crash
+is ``failed`` and a reference crash is ``invalid_reference``.  Genuine
+framework bugs raise :class:`FrameworkDefect` and propagate.
 """
 
 from __future__ import annotations

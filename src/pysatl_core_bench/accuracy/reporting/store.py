@@ -1,7 +1,7 @@
 """Results store: the persistence sink between pipeline stages.
 
 Writers are the runner (pair results) and the reporter (rendered reports);
-the comparator only reads (В-4a).  V1 keeps everything in memory and, when
+the comparator only reads. V1 keeps everything in memory and, when
 constructed with a ``root`` directory, mirrors results, sidecars and
 reports to JSON files.  Instances are independent, so parallel runs in one
 process stay isolated; a shared instance is safe too (internal lock).
@@ -15,6 +15,7 @@ __license__ = "SPDX-License-Identifier: MIT"
 
 import json
 import math
+import re
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -30,6 +31,18 @@ from pysatl_core_bench.accuracy.errors import FrameworkDefect
 Float64Array = NDArray[np.float64]
 
 __all__ = ["ResultsStore"]
+
+# Characters that are illegal in a Windows file name (NTFS): the storage
+# layout must stay glob-able on every OS, so persisted file names may only
+# contain the cross-platform-safe subset.  Digests (``sha256:<hex>``) carry
+# a colon that would otherwise become an NTFS alternate data stream and
+# silently disappear from ``glob("sidecar-*.json")``.
+_UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _safe_name(text: str) -> str:
+    """Project ``text`` onto the file-name-safe subset."""
+    return _UNSAFE_NAME_CHARS.sub("_", text)
 
 
 class ResultsStore:
@@ -49,9 +62,9 @@ class ResultsStore:
     def write_result(self, result: AccuracyResult) -> None:
         """Runner-side write of one pair result.
 
-        One result per (scenario, pair) is the invariant (D3/В-7; REV-5
-        refines the key: sweep/chain variants of one group legitimately
-        repeat the same pair under different ``scenario_id``).  A duplicate
+        One result per (scenario, pair) is the invariant: sweep/chain
+        variants of one group legitimately repeat the same pair under
+        different ``scenario_id``.  A duplicate
         write raises instead of appending silently.
         """
         with self._lock:
@@ -92,7 +105,7 @@ class ResultsStore:
 
     # -- sidecars ------------------------------------------------------------------
 
-    def put_sidecar(self, values: Float64Array, space: str) -> tuple[str, str]:
+    def put_sidecar(self, values: Float64Array, output_scale: str) -> tuple[str, str]:
         """Store pointwise values; returns ``(uri, hash)``.
 
         Sidecars keep pointwise curves out of the result rows; the URI is
@@ -101,12 +114,13 @@ class ResultsStore:
         arr = np.asarray(values, dtype=np.float64).ravel()
         digest = values_hash(arr)
         uri = f"sidecar:{digest}"
+        hex_digest = digest.partition(":")[2]
         with self._lock:
             self._sidecars.setdefault(digest, arr)
             if self._root is not None:
                 self._dump_json(
-                    self._root / f"sidecar-{digest[:24]}.json",
-                    {"space": space, "values": arr.tolist()},
+                    self._root / f"sidecar-{hex_digest[:24]}.json",
+                    {"output_scale": output_scale, "values": arr.tolist()},
                 )
         return uri, digest
 
@@ -115,7 +129,7 @@ class ResultsStore:
             return None
         with self._lock:
             arr = self._sidecars.get(uri.removeprefix("sidecar:"))
-            # REV-5: callers must not be able to mutate the stock through
+            # callers must not be able to mutate the stock through
             # the returned reference.
             return None if arr is None else arr.copy()
 
@@ -126,9 +140,10 @@ class ResultsStore:
         if directory is None:
             return
         directory.mkdir(parents=True, exist_ok=True)
-        safe_id = result.scenario_id.replace("/", "_")
+        safe_id = _safe_name(result.scenario_id)
         self._dump_json(
-            directory / f"result-{safe_id}-{result.pair[0]}--{result.pair[1]}.json",
+            directory
+            / f"result-{safe_id}-{_safe_name(result.pair[0])}--{_safe_name(result.pair[1])}.json",
             result.to_json_dict(),
         )
 
@@ -147,16 +162,16 @@ class ResultsStore:
 
 
 def _nan_to_null(value: Any) -> Any:
-    """Map non-finite floats to ``null`` for strict-JSON files (REV-5).
+    """Map non-finite floats to ``null`` for strict-JSON files.
 
-    Pointwise sidecars carry NaN holes of partial table coverage (D6); the
+    Pointwise sidecars carry NaN holes of partial table coverage; the
     holes are counted in the result row, the file keeps them explicit nulls
     instead of the invalid-JSON ``NaN`` token.
     """
     if isinstance(value, float):
         return None if not math.isfinite(value) else value
     if isinstance(value, Mapping):
-        # REV-20 (persistence fix): frozen DTOs keep their dict fields as
+        # frozen DTOs keep their dict fields as
         # ``mappingproxy`` (``frozen_mapping``); the shallow ``dict(...)`` in
         # ``to_json_dict`` does not unfold *nested* mappings, so any
         # mapping value — not just ``dict`` — must be materialized here,

@@ -1,16 +1,13 @@
 """Comparison stage: the group table and pairwise agreement.
 
 The comparator receives only the ``comparison_group_id`` and *reads* all
-results of the group from the store — it never writes (В-4a).  The table
-includes every result, whatever its status; nothing is silently dropped
-(N6).  Invariant verdicts are spread inside the group only (N7) by the
-shared :func:`spread_invariant_verdicts` helper: the runner applies it to
-the in-memory results *before* writing them to the store (А-5, REV-16:
-store rows agree with the report by construction, not by a re-spread at
-read time — the comparator reads stored rows as they are).
-``agreement`` compares two results of the *same* scenario pair: it
-verifies pair identity and the per-record ``grid_hash`` first and reports
-*agreement*, never accuracy (C3/D1).
+results of the group from the store — it never writes; the table includes
+every result, whatever its status.  Invariant verdicts are spread inside
+the group only by the shared :func:`spread_invariant_verdicts` helper,
+which the runner applies to the in-memory results *before* writing them —
+store rows agree with the report by construction.  ``agreement`` compares
+two results of the *same* scenario pair: it verifies pair identity and the
+per-record ``grid_hash`` first and reports *agreement*, never accuracy.
 """
 
 from __future__ import annotations
@@ -47,7 +44,7 @@ def _sort_key_order(key: float | str) -> tuple[int, float, str]:
 
 
 def spread_invariant_verdicts(results: list[AccuracyResult]) -> list[AccuracyResult]:
-    """Spread the group's invariant verdicts over touching pairs (N7).
+    """Spread the group's invariant verdicts over touching pairs.
 
     A pair whose subject or reference was disproved by the invariant check
     cannot stay ``measured``: its status becomes ``invalid_reference`` with
@@ -71,9 +68,9 @@ class Comparator:
         self._store = store
 
     def table(self, group_id: str) -> ComparisonTable:
-        """All results of the group, exactly as stored (N6).
+        """All results of the group, exactly as stored.
 
-        The runner spreads invariant verdicts before writing (А-5, REV-16),
+        The runner spreads invariant verdicts before writing,
         so stored rows already agree with the report; the comparator reads
         them without a re-spread.
         """
@@ -81,16 +78,16 @@ class Comparator:
         return ComparisonTable(comparison_group_id=group_id, rows=tuple(rows))
 
     def curve(self, group_id: str) -> SweepCurve:
-        """Sweep curve over ``sort_key`` for groups of a sweep (К-1).
+        """Sweep curve over ``sort_key`` for groups of a sweep.
 
         Built from the comparator's own table; invariant verdicts were
-        spread by the runner before writing (А-5), so verdict-affected rows
-        are reflected in the curve the same way as in the table (N7).  The
+        spread by the runner before writing, so verdict-affected rows
+        are reflected in the curve the same way as in the table. The
         axis carries every distinct
         numeric sort_key (ascending) then every distinct string sort_key;
         groups with fewer than two distinct sort_keys produce an empty axis
         (no curve).  Series points are the measured rows only; unmeasured
-        stages remain visible in the flat table (N6).
+        stages remain visible in the flat table.
         """
         rows = self.table(group_id).rows
         axis = sorted(
@@ -108,7 +105,7 @@ class Comparator:
                         sort_key=row.sort_key,
                         pair=row.pair,
                         characteristic=metric.characteristic,
-                        space=metric.space,
+                        output_scale=metric.output_scale,
                         region=metric.region,
                         status=row.status,
                         metrics=dict(metric.metrics),
@@ -117,7 +114,7 @@ class Comparator:
         points.sort(
             key=lambda p: (
                 p.characteristic,
-                p.space,
+                p.output_scale,
                 p.region,
                 p.pair,
                 _sort_key_order(p.sort_key),
@@ -129,20 +126,20 @@ class Comparator:
         """Metric differences between two results of the *same* scenario pair.
 
         Precondition: ``a.pair == b.pair`` — the same subject *and* the same
-        reference, i.e. the same pair measured twice (repeat run, determinism
-        check) or in two scenario shells (REV-5: the pair key already encodes
-        the full canonical identity — source + params + strategy — so the
-        shells may differ).  Results of *different* pairs are not comparable
-        even when they share a subject or a reference: ``agreement`` of
-        ``(S, R1)`` and ``(S, R2)`` is undefined, and the consistency of the
-        references themselves is what the *symmetric mode* is for — a
-        symmetric group over ``{R1, R2}`` already yields agreement numbers
-        by construction.  Violating either precondition — pair identity or
-        the per-record ``grid_hash`` below — raises ``GridMismatchError``:
-        the operation is defined only on comparable results, a number
-        computed otherwise would be a lie.
+        reference, i.e. the same pair measured twice (repeat run,
+        determinism check) or in two scenario variants (the pair key already
+        encodes the full canonical identity — source + params + strategy —
+        so the variants may differ).  Results of *different* pairs are not
+        comparable even when they share a subject or a reference:
+        ``agreement`` of ``(S, R1)`` and ``(S, R2)`` is undefined, and the
+        consistency of the references themselves is what the *symmetric
+        mode* is for — a symmetric group over ``{R1, R2}`` already yields
+        agreement numbers by construction.  Violating either precondition —
+        pair identity or the per-record ``grid_hash`` below — raises
+        ``GridMismatchError``: the operation is defined only on comparable
+        results, a number computed otherwise would be a lie.
         Records present on only one side are reported in ``skipped`` —
-        never silently dropped (N6).
+        never silently dropped.
         """
         if a.pair != b.pair:
             msg = (
@@ -150,34 +147,36 @@ class Comparator:
                 f"got {a.pair} vs {b.pair}"
             )
             raise GridMismatchError(msg)
-        index_b = {(m.characteristic, m.space, m.region): m for m in b.metrics}
+        index_b = {(m.characteristic, m.output_scale, m.region): m for m in b.metrics}
         entries: list[AgreementEntry] = []
         skipped: list[str] = []
         for metric_a in a.metrics:
-            metric_b = index_b.get((metric_a.characteristic, metric_a.space, metric_a.region))
+            metric_b = index_b.get(
+                (metric_a.characteristic, metric_a.output_scale, metric_a.region)
+            )
             if metric_b is None:
                 skipped.append(
-                    f"{metric_a.characteristic}/{metric_a.space}/{metric_a.region} "
+                    f"{metric_a.characteristic}/{metric_a.output_scale}/{metric_a.region} "
                     "has no counterpart on side b"
                 )
                 continue
             if metric_a.grid_hash != metric_b.grid_hash:
                 msg = (
                     f"grid_hash mismatch for {metric_a.characteristic}/"
-                    f"{metric_a.space}/{metric_a.region}: the two sides were "
+                    f"{metric_a.output_scale}/{metric_a.region}: the two sides were "
                     f"measured on different grids; agreement is defined only "
                     f"on equal grids"
                 )
                 raise GridMismatchError(msg)
             # Diffs cover the accuracy metrics *and* the diagnostics of the
-            # record (ред. 46): both are floats attached to the same
-            # (characteristic, space, region) key under the same grid-hash
+            # record: both are floats attached to the same
+            # (characteristic, output_scale, region) key under the same grid-hash
             # precondition.  Key namespaces are disjoint by construction.
             values_a = {**metric_a.metrics, **metric_a.diagnostics}
             values_b = {**metric_b.metrics, **metric_b.diagnostics}
             common = sorted(set(values_a) & set(values_b))
             skipped.extend(
-                f"{metric_a.characteristic}/{metric_a.space}/{metric_a.region}: "
+                f"{metric_a.characteristic}/{metric_a.output_scale}/{metric_a.region}: "
                 f"metric {key!r} present on one side only"
                 for key in sorted(set(values_a) ^ set(values_b))
             )
@@ -185,13 +184,13 @@ class Comparator:
             entries.append(
                 AgreementEntry(
                     characteristic=metric_a.characteristic,
-                    space=metric_a.space,
+                    output_scale=metric_a.output_scale,
                     region=metric_a.region,
                     grid_hash=metric_a.grid_hash,
                     diffs=diffs,
                 )
             )
-        a_keys = {(m.characteristic, m.space, m.region) for m in a.metrics}
+        a_keys = {(m.characteristic, m.output_scale, m.region) for m in a.metrics}
         skipped.extend(
             f"{key[0]}/{key[1]}/{key[2]} has no counterpart on side a"
             for key in sorted(set(index_b) - a_keys)
