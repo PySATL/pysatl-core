@@ -49,10 +49,31 @@ from pysatl_core.distributions.computations.options import (
     CharacteristicOption,
     ComputationOption,
 )
+from pysatl_core.distributions.support import ContinuousSupport
 from pysatl_core.types import CharacteristicName, NumericArray
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pysatl_core.distributions.distribution import Distribution
+
+
+def _clip_to_support(
+    distribution: Distribution, domain: tuple[float, float] | None
+) -> tuple[float, float] | None:
+    support = distribution.support
+    if domain is None or not isinstance(support, ContinuousSupport):
+        return domain
+    bounds = float(support.left), float(support.right)
+    clipped = max(domain[0], bounds[0]), min(domain[1], bounds[1])
+    return clipped if clipped[0] < clipped[1] else bounds
+
+
+def _pdf_to_cdf_domains(
+    distribution: Distribution, domain: tuple[float, float] | None, options: Mapping[str, Any]
+) -> dict[str, tuple[float, float] | None]:
+    required = (-float("inf"), domain[1]) if domain is not None else None
+    return {"pdf": _clip_to_support(distribution, required)}
 
 
 def _fit_pdf_to_cdf_1C(
@@ -128,6 +149,7 @@ def _build_pdf_to_cdf_1C() -> FitterDescriptor:
         target=CharacteristicName.CDF,
         sources=[CharacteristicName.PDF],
         fitter=_fit_pdf_to_cdf_1C,
+        source_domains=_pdf_to_cdf_domains,
         characteristic_options=(),
         computation_options=(
             ComputationOption(
@@ -141,6 +163,14 @@ def _build_pdf_to_cdf_1C() -> FitterDescriptor:
         constraint_tags=frozenset({"continuous", "univariate"}),
         description="PDF -> CDF via segment-wise scipy.integrate.quad with cumsum.",
     )
+
+
+def _cdf_to_pdf_domains(
+    distribution: Distribution, domain: tuple[float, float] | None, options: Mapping[str, Any]
+) -> dict[str, tuple[float, float] | None]:
+    h = float(options["h"])
+    required = (domain[0] - 2 * h, domain[1] + 2 * h) if domain is not None else None
+    return {"cdf": _clip_to_support(distribution, required)}
 
 
 def _fit_cdf_to_pdf_1C(
@@ -190,6 +220,7 @@ def _build_cdf_to_pdf_1C() -> FitterDescriptor:
         target=CharacteristicName.PDF,
         sources=[CharacteristicName.CDF],
         fitter=_fit_cdf_to_pdf_1C,
+        source_domains=_cdf_to_pdf_domains,
         characteristic_options=(),
         computation_options=(
             ComputationOption(
@@ -206,6 +237,18 @@ def _build_cdf_to_pdf_1C() -> FitterDescriptor:
         constraint_tags=frozenset({"continuous", "univariate"}),
         description="CDF -> PDF via five-point central finite difference.",
     )
+
+
+def _cdf_to_ppf_domains(
+    distribution: Distribution, domain: tuple[float, float] | None, options: Mapping[str, Any]
+) -> dict[str, tuple[float, float] | None]:
+    support = distribution.support
+    bounds = (
+        (float(support.left), float(support.right))
+        if isinstance(support, ContinuousSupport)
+        else None
+    )
+    return {"cdf": bounds}
 
 
 def _fit_cdf_to_ppf_1C(
@@ -283,6 +326,7 @@ def _build_cdf_to_ppf_1C() -> FitterDescriptor:
         target=CharacteristicName.PPF,
         sources=[CharacteristicName.CDF],
         fitter=_fit_cdf_to_ppf_1C,
+        source_domains=_cdf_to_ppf_domains,
         characteristic_options=(
             CharacteristicOption(
                 name="eps",
@@ -324,6 +368,12 @@ def _build_cdf_to_ppf_1C() -> FitterDescriptor:
         constraint_tags=frozenset({"continuous", "univariate"}),
         description="CDF -> PPF via vectorised bisection with exponential bound search.",
     )
+
+
+def _ppf_to_cdf_domains(
+    distribution: Distribution, domain: tuple[float, float] | None, options: Mapping[str, Any]
+) -> dict[str, tuple[float, float] | None]:
+    return {"ppf": (0.0, 1.0)}
 
 
 def _fit_ppf_to_cdf_1C(
@@ -413,6 +463,7 @@ def _build_ppf_to_cdf_1C() -> FitterDescriptor:
         target=CharacteristicName.CDF,
         sources=[CharacteristicName.PPF],
         fitter=_fit_ppf_to_cdf_1C,
+        source_domains=_ppf_to_cdf_domains,
         characteristic_options=(
             CharacteristicOption(
                 name="q_lowest",

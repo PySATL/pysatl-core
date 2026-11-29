@@ -64,7 +64,11 @@ class PPFMonotoneSplineApproximation:
         Approximate PPF for a distribution.
         """
         validate_univariate_continuous(distribution)
-        source_method = get_entry_method(distribution, CharacteristicName.PPF)
+        source_method = get_entry_method(
+            distribution,
+            CharacteristicName.PPF,
+            domain=(self._lower_limit, self._upper_limit),
+        )
 
         grid = np.linspace(self._lower_limit, self._upper_limit, self._n_grid, dtype=float)
         values = evaluate_on_grid(

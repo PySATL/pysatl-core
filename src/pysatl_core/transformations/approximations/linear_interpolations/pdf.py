@@ -69,7 +69,9 @@ class PDFLinearInterpolationApproximation:
 
         lower_limit, upper_limit = self._resolve_limits(distribution)
         grid = np.linspace(lower_limit, upper_limit, self._n_grid, dtype=float)
-        source_method = get_entry_method(distribution, CharacteristicName.PDF)
+        source_method = get_entry_method(
+            distribution, CharacteristicName.PDF, domain=(lower_limit, upper_limit)
+        )
         values = evaluate_on_grid(
             source_method,
             grid,

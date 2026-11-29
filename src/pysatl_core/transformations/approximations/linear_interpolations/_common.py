@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 def get_entry_method(
     distribution: DerivedDistribution,
     characteristic_name: GenericCharacteristicName,
+    *,
+    domain: tuple[float, float] | None = None,
 ) -> Method[Any, Any]:
     """
     Get the strategy-selected method for an entry characteristic.
@@ -32,6 +34,8 @@ def get_entry_method(
         Distribution containing entry methods.
     characteristic_name : GenericCharacteristicName
         Characteristic name to fetch.
+    domain : tuple[float, float] or None, optional
+        Argument range required by the consumer's interpolation grid.
 
     Returns
     -------
@@ -48,7 +52,7 @@ def get_entry_method(
         raise ValueError(
             f"Approximation requires an entry method for characteristic '{characteristic_name}'."
         )
-    return distribution.query_method(characteristic_name)
+    return distribution.query_method(characteristic_name, domain=domain)
 
 
 def evaluate_on_grid(
