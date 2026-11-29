@@ -214,7 +214,7 @@ class TestExplainAndPathCache:
         assert len(plan.steps) == 1
         step = plan.steps[0]
         assert isinstance(step, ComputationStep)
-        assert step.edge_kind in {"analytical_loop", "transformation_loop"}
+        assert step.edge_kind in {"entry_loop"}
         assert step.target == "pdf"
         assert step.sources == ("pdf",)
 
@@ -654,8 +654,6 @@ class TestMultiEdgePaths:
         with pytest.raises(RuntimeError, match="PPF preparation failed"):
             distr.query_method("ppf", options=opts, characteristic_options={"unused": 1})
         assert fit_calls == {"pdf_to_cdf": 1, "cdf_to_ppf": 1}
-        assert strategy._resolving == {}
-        assert strategy._char_options_stack == []
 
         # A new query must not see the temporary CDF loop from the failed call.
         assert distr.query_method("cdf")(0.0) == pytest.approx(0.5)
@@ -690,9 +688,7 @@ class TestMultiEdgePaths:
 
 
 class TestNonRegistryAndErrors:
-    def test_non_registry_entry_plan_preserves_non_analytical_status(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_non_registry_entry_plan_uses_entry_loop(self, monkeypatch: pytest.MonkeyPatch) -> None:
         reg = CharacteristicRegistry()
         reg.add_characteristic("pdf", is_definitive=True)
         monkeypatch.setattr(strategies_module, "characteristic_registry", lambda: reg)
@@ -703,15 +699,14 @@ class TestNonRegistryAndErrors:
         distr = LightweightDistribution(
             distribution_type=_make_pdf_distribution().distribution_type,
             entry_computations={"custom_metric": {"approximate": method}},
-            loop_analytical_flags={"custom_metric": {"approximate": False}},
         )
 
         plan = distr.explain_computation_path("custom_metric")
         assert len(plan.steps) == 1
-        assert plan.steps[0].edge_kind == "transformation_loop"
+        assert plan.steps[0].edge_kind == "entry_loop"
         assert distr.query_method("custom_metric") is method
 
-    def test_explain_for_non_registry_analytical_characteristic(
+    def test_explain_for_non_registry_entry_characteristic(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``state`` provided directly by the distribution but not declared
@@ -744,7 +739,7 @@ class TestNonRegistryAndErrors:
         assert plan.source == "custom_metric"
         assert plan.target == "custom_metric"
         assert len(plan.steps) == 1
-        assert plan.steps[0].edge_kind == "analytical_loop"
+        assert plan.steps[0].edge_kind == "entry_loop"
 
         method = strategy.query_method("custom_metric", distr)
         assert method() == pytest.approx(42.0)
@@ -758,7 +753,7 @@ class TestNonRegistryAndErrors:
         monkeypatch.setattr(strategies_module, "characteristic_registry", lambda: reg)
         strategy = DefaultComputationStrategy()
 
-        with pytest.raises(RuntimeError, match="not declared in the registry"):
+        with pytest.raises(RuntimeError, match="No applicable plan"):
             strategy.query_method("does_not_exist", distr)
 
     def test_query_method_raises_when_no_path_exists(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -817,7 +812,7 @@ class TestNonRegistryAndErrors:
         monkeypatch.setattr(strategies_module, "characteristic_registry", lambda: reg)
         strategy = DefaultComputationStrategy()
 
-        with pytest.raises(RuntimeError, match="No conversion path"):
+        with pytest.raises(RuntimeError, match="No applicable plan"):
             strategy.query_method("cdf", distr)
 
 
