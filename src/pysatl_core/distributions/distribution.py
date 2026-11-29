@@ -165,36 +165,6 @@ class Distribution(ABC):
         """
         return self._entry_computations
 
-    def loop_is_analytical(
-        self,
-        characteristic_name: GenericCharacteristicName,
-        label_name: LabelName,
-    ) -> bool:
-        """
-        Tell whether a self-loop method is fully analytical in the graph.
-
-        Parameters
-        ----------
-        characteristic_name : GenericCharacteristicName
-            Characteristic name of the self-loop.
-        label_name : LabelName
-            Label of the entry computation variant.
-
-        Returns
-        -------
-        bool
-            ``True`` when every required predecessor in the transformation
-            chain is analytical.
-
-        Notes
-        -----
-        Base distributions provide analytical entry methods, so every valid
-        label returns ``True``. Derived distributions override this method.
-        """
-        if label_name not in self.entry_computations[characteristic_name]:
-            raise KeyError(label_name)
-        return True
-
     @property
     def sampling_strategy(self) -> SamplingStrategy:
         """Return the currently attached sampling strategy."""

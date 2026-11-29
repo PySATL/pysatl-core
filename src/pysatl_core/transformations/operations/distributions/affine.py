@@ -92,7 +92,7 @@ class AffineDistribution(DerivedDistribution):
                 scale=scale,
             ),
         )
-        entry_computations, loop_analytical_flags = self._build_entry_computations(
+        entry_computations = self._build_entry_computations(
             distribution_type=distribution_type,
             bases=bases,
             methods=self._transformation_methods,
@@ -106,7 +106,6 @@ class AffineDistribution(DerivedDistribution):
             support=self._transform_support(base_snapshot.support),
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
-            loop_analytical_flags=loop_analytical_flags,
         )
 
     @property
@@ -176,22 +175,19 @@ class AffineDistribution(DerivedDistribution):
         distribution_type: DistributionType,
         bases: Mapping[ParentRole, LightweightDistribution],
         methods: TransformationMethodSpecsMap,
-    ) -> tuple[
-        Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]],
-        Mapping[GenericCharacteristicName, Mapping[LabelName, bool]],
-    ]:
+    ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]]:
         """Build entry computations for the affine transformation."""
         kind = getattr(distribution_type, "kind", None)
         if kind not in {Kind.CONTINUOUS, Kind.DISCRETE}:
             raise TypeError("Unsupported distribution kind for affine transformation.")
 
-        computations, loop_analytical_flags = self._build_transformation_entry_computations(
+        computations = self._build_transformation_entry_computations(
             transformation_name=TransformationName.AFFINE,
             bases=bases,
             methods=methods,
         )
         if computations:
-            return computations, loop_analytical_flags
+            return computations
 
         raise RuntimeError(
             "Affine transformation produced no entry computations. "
