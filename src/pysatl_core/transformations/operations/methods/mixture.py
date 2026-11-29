@@ -12,8 +12,14 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 
-from pysatl_core.distributions.computations.computation import Method
+from pysatl_core.distributions.computations.computation import (
+    FittedComputationMethod,
+    FitterMethod,
+    Method,
+)
+from pysatl_core.distributions.computations.options import ComputationOption, EdgeOptionsDescriptor
 from pysatl_core.transformations.operations.methods._utils import (
     _central_moments_from_raw,
     _eval_nullary_scalar,
@@ -35,6 +41,7 @@ from pysatl_core.types import (
     NumericArray,
     ResolvedSourceMethods,
     SourceRequirements,
+    TransformationMethodSpec,
     TransformationMethodSpecsMap,
 )
 
@@ -230,6 +237,27 @@ def _make_continuous_cdf(
     return cast(ComputationFunc[NumericArray, NumericArray], _cdf)
 
 
+def _make_fitted_cdf(distribution: OperationState, sources: ResolvedSourceMethods) -> FitterMethod:
+    """Prepare a monotone cubic representation of the weighted component CDFs."""
+    evaluator = _make_continuous_cdf(distribution, sources)
+
+    def fit(
+        _snapshot: Any, *, domain: tuple[float, float], n_grid: int = 513
+    ) -> FittedComputationMethod[Any, Any]:
+        grid = np.linspace(*domain, n_grid)
+        values = np.asarray(cast(Any, evaluator)(grid), dtype=float)
+        if np.any(~np.isfinite(values)) or np.any(np.diff(values) < -1e-12):
+            raise ValueError("Component CDFs must be finite and nondecreasing on the fit domain.")
+        spline = PchipInterpolator(grid, np.clip(values, 0.0, 1.0), extrapolate=False)
+
+        def evaluate(data: Any, **_options: Any) -> Any:
+            return np.clip(spline(data), 0.0, 1.0)
+
+        return FittedComputationMethod("cdf", (), cast(ComputationFunc[Any, Any], evaluate))
+
+    return FitterMethod("cdf", (), fit)
+
+
 DEFAULT_FINITE_MIXTURE_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.CF: {
         DEFAULT_ENTRY_COMPUTATION_LABEL: (
@@ -277,10 +305,29 @@ DEFAULT_FINITE_MIXTURE_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsM
 
 DEFAULT_FINITE_MIXTURE_CONTINUOUS_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.CDF: {
-        DEFAULT_ENTRY_COMPUTATION_LABEL: (
+        "evaluate": TransformationMethodSpec(
             _requirements_for_all(CharacteristicName.CDF),
             _make_continuous_cdf,
-        )
+            mode="evaluate",
+        ),
+        "fit": TransformationMethodSpec(
+            _requirements_for_all(CharacteristicName.CDF),
+            _make_fitted_cdf,
+            mode="fit",
+            requires_finite_domain=True,
+            options_descriptor=EdgeOptionsDescriptor(
+                name="mixture_cdf_fit",
+                computation_options=(
+                    ComputationOption(
+                        "n_grid",
+                        int,
+                        513,
+                        "Number of interpolation nodes",
+                        validate=lambda n: n >= 2,
+                    ),
+                ),
+            ),
+        ),
     },
     CharacteristicName.PDF: {
         DEFAULT_ENTRY_COMPUTATION_LABEL: (
