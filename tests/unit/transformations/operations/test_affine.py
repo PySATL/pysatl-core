@@ -6,13 +6,19 @@ __license__ = "SPDX-License-Identifier: MIT"
 
 from typing import Any, cast
 
+import numpy as np
 import pytest
 
-from pysatl_core.distributions.computations.computation import AnalyticalComputation
+from pysatl_core.distributions.computations.computation import (
+    AnalyticalComputation,
+    FittedComputationMethod,
+    FitterMethod,
+)
 from pysatl_core.distributions.registry import characteristic_registry
 from pysatl_core.distributions.strategies import DefaultComputationStrategy
-from pysatl_core.distributions.support import ContinuousSupport
-from pysatl_core.transformations.operations.distributions.affine import affine
+from pysatl_core.distributions.support import ContinuousSupport, ExplicitTableDiscreteSupport
+from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
+from pysatl_core.transformations.operations.distributions.affine import AffineDistribution, affine
 from pysatl_core.types import (
     DEFAULT_ENTRY_COMPUTATION_LABEL,
     CharacteristicName,
@@ -20,10 +26,58 @@ from pysatl_core.types import (
     Kind,
     Method,
     ResolvedSourceMethods,
+    TransformationMethodSpec,
     TransformationMethodSpecsMap,
+    UnivariateDiscrete,
 )
 from tests.unit.distributions.test_basic import DistributionTestBase
 from tests.utils.mocks import MockSamplingStrategy, StandaloneEuclideanUnivariateDistribution
+
+
+@pytest.mark.parametrize("domain", [(0.2, 0.8), (0.1, 0.9)])
+def test_negative_discrete_ppf_prepares_domain_used_at_boundaries(
+    domain: tuple[float, float],
+) -> None:
+    domains: list[tuple[float, float]] = []
+
+    def ppf(data: Any, /, **options: Any) -> Any:
+        return np.where(np.asarray(data) <= 0.3, 0.0, 1.0)
+
+    def factory(state: Any, sources: Any) -> FitterMethod:
+        def fit(distribution: Any, *, domain: tuple[float, float]) -> Any:
+            domains.append(domain)
+            return FittedComputationMethod("ppf", (), ppf)
+
+        return FitterMethod("ppf", (), fit)
+
+    base = LightweightDistribution(
+        distribution_type=UnivariateDiscrete,
+        entry_computations={"ppf": AnalyticalComputation("ppf", ppf)},
+        support=ExplicitTableDiscreteSupport([0.0, 1.0]),
+    )
+    parent = AffineDistribution(
+        base,
+        scale=1,
+        methods={
+            "ppf": {
+                "fit": TransformationMethodSpec(
+                    {}, factory, mode="fit", requires_finite_domain=True
+                )
+            }
+        },
+    )
+    distribution = affine(parent, scale=-1)
+    plan = distribution.explain_computation_path("ppf", domain=domain)
+    expected_domain = tuple(
+        float(np.nextafter(1.0 - endpoint, 1.0)) for endpoint in reversed(domain)
+    )
+    assert plan.dependencies[0].domain == expected_domain
+    assert domains == []
+    method = distribution.query_method("ppf", domain=domain)
+    assert domains == [expected_domain]
+    assert method(np.array([domain[0], 0.5, 0.7, domain[1]])) == pytest.approx(
+        [-1.0, -1.0, -1.0, 0.0]
+    )
 
 
 class TestAffineDistribution(DistributionTestBase):
