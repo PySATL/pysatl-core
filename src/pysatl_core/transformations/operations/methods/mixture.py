@@ -39,9 +39,7 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
-    from pysatl_core.transformations.operations.distributions.mixture import (
-        FiniteMixtureDistribution,
-    )
+    from pysatl_core.transformations.operation_state import OperationState
 
 
 def _requirements_for_all(
@@ -52,7 +50,7 @@ def _requirements_for_all(
 
 
 def _make_mean(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build mixture mean."""
@@ -70,7 +68,7 @@ def _make_mean(
 
 
 def _make_var(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build mixture variance."""
@@ -93,7 +91,7 @@ def _make_var(
 
 
 def _make_skew(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build mixture skewness."""
@@ -129,7 +127,7 @@ def _make_skew(
 
 
 def _make_kurt(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build mixture raw or excess kurtosis."""
@@ -167,7 +165,7 @@ def _make_kurt(
 
 
 def _make_cf(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, ComplexArray]:
     """Build mixture characteristic function."""
@@ -189,7 +187,7 @@ def _make_cf(
 
 
 def _make_continuous_pdf(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build mixture PDF for continuous components."""
@@ -211,7 +209,7 @@ def _make_continuous_pdf(
 
 
 def _make_continuous_cdf(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build mixture CDF for continuous components."""
