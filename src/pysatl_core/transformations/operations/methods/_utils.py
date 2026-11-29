@@ -8,14 +8,16 @@ __author__ = "Leonid Elkin"
 __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from math import sqrt
 from typing import Any, cast
 
 import numpy as np
 from scipy.integrate import quad
 
-from pysatl_core.distributions.computations.computation import Method
+from pysatl_core.distributions.computations.computation import FittedComputationMethod, Method
+from pysatl_core.distributions.support import ContinuousSupport
 from pysatl_core.types import (
     ComplexArray,
     ComputationFunc,
@@ -26,10 +28,32 @@ from pysatl_core.types import (
     ResolvedSourceMethods,
     SourceRequirements,
     TransformationMethodSpec,
+    TransformationMethodSpecInput,
     TransformationMethodSpecsMap,
 )
 
 _MAX_MOMENT_ORDER = 4
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedDiscreteMassTable:
+    """One no-options table for a fixed transformation configuration.
+
+    Keep a role-to-PMF snapshot, independent of the caller's ``sources`` mapping.
+    Compare methods by identity: methods need not be hashable or have meaningful
+    equality. Strong references prevent identities from being recycled while the
+    table is cached. Operation, supports and weights are fixed by the owning
+    distribution; calls with runtime options must bypass this cache.
+    """
+
+    methods: Mapping[ParentRole, Method[Any, Any]]
+    table: tuple[NumericArray, NumericArray, NumericArray]
+
+    def matches(self, methods: Mapping[ParentRole, Method[Any, Any]]) -> bool:
+        """Check the selected PMF in every cached parent role."""
+        return self.methods.keys() == methods.keys() and all(
+            self.methods[role] is method for role, method in methods.items()
+        )
 
 
 def _source_requirements_for_roles(
@@ -54,16 +78,91 @@ def _source_requirements_for_distribution_roles(
     return _resolver
 
 
+def _factory_with_support_boundaries(factory: Callable[..., Any]) -> Callable[..., Any]:
+    """Preserve exact support boundaries when a built-in consumes parent functions."""
+
+    def bind(state: Any, sources: ResolvedSourceMethods) -> Any:
+        bounded = {role: dict(methods) for role, methods in sources.items()}
+        for role, methods in bounded.items():
+            support = state.bases[role].support
+            if not isinstance(support, ContinuousSupport):
+                continue
+            for characteristic, method in methods.items():
+                if characteristic not in {"cdf", "pdf"}:
+                    continue
+
+                def extend(
+                    data: Any,
+                    _method: Any = method,
+                    _support: Any = support,
+                    _characteristic: str = characteristic,
+                    **options: Any,
+                ) -> Any:
+                    array = np.asarray(data, dtype=float)
+                    flat = array.reshape(-1)
+                    outside = (flat < _support.left) | (flat > _support.right)
+                    if not np.any(outside):
+                        return _method(data, **options)
+                    result = np.zeros(flat.shape, dtype=float)
+                    if _characteristic == "cdf":
+                        result[flat > _support.right] = 1.0
+                    if np.any(~outside):
+                        result[~outside] = np.asarray(_method(flat[~outside], **options)).reshape(
+                            -1
+                        )
+                    return result.reshape(array.shape)
+
+                methods[characteristic] = FittedComputationMethod(
+                    characteristic, (), cast(ComputationFunc[Any, Any], extend)
+                )
+        return factory(state, bounded)
+
+    return bind
+
+
+def _builtin_dependency_domain(
+    state: Any,
+    domain: tuple[float, float] | None,
+    role: str,
+    characteristic: str,
+) -> tuple[float, float] | None:
+    """Declare argument domains for built-in operations, without strategy inference."""
+    if characteristic not in {"pdf", "cdf", "pmf", "ppf", "cf"}:
+        return None
+    if state.operation is not None:
+        return None
+    if role == "base" and domain is not None:
+        if characteristic in {"pdf", "cdf", "pmf"}:
+            values = [(v - state.shift) / state.scale for v in domain]
+            return min(values), max(values)
+        if characteristic == "ppf" and state.scale < 0:
+            return 1 - domain[1], 1 - domain[0]
+        if characteristic == "cf":
+            values = [v * state.scale for v in domain]
+            return min(values), max(values)
+    return domain
+
+
 def _merge_transformation_methods(
     *method_sets: TransformationMethodSpecsMap,
-) -> dict[GenericCharacteristicName, dict[LabelName, TransformationMethodSpec[Any, Any]]]:
+) -> dict[GenericCharacteristicName, dict[LabelName, TransformationMethodSpecInput]]:
     """Merge transformation method dictionaries preserving per-target labels."""
-    merged: dict[
-        GenericCharacteristicName, dict[LabelName, TransformationMethodSpec[Any, Any]]
-    ] = {}
+    merged: dict[GenericCharacteristicName, dict[LabelName, TransformationMethodSpecInput]] = {}
     for method_set in method_sets:
         for target, variants in method_set.items():
             merged.setdefault(target, {}).update(variants)
+    for variants in merged.values():
+        for name, raw in variants.items():
+            spec = (
+                raw if isinstance(raw, TransformationMethodSpec) else TransformationMethodSpec(*raw)
+            )
+            if spec.dependency_domains is None:
+                spec = replace(
+                    spec,
+                    dependency_domains=_builtin_dependency_domain,
+                    factory=_factory_with_support_boundaries(spec.factory),
+                )
+            variants[name] = spec
     return merged
 
 
@@ -80,7 +179,7 @@ def _eval_method_scalar(
     **options: Any,
 ) -> float:
     """Evaluate a scalar-valued method at one point and cast to ``float``."""
-    return float(np.asarray(method(argument, **options), dtype=float))
+    return float(np.asarray(method(argument, **options), dtype=float).item())
 
 
 def _eval_method_scalar_complex(
@@ -89,7 +188,7 @@ def _eval_method_scalar_complex(
     **options: Any,
 ) -> complex:
     """Evaluate a complex-valued method at one point and cast to ``complex``."""
-    return complex(np.asarray(method(argument, **options), dtype=complex))
+    return complex(np.asarray(method(argument, **options), dtype=complex).item())
 
 
 def _eval_nullary_scalar(
@@ -97,7 +196,7 @@ def _eval_nullary_scalar(
     **options: Any,
 ) -> float:
     """Evaluate a nullary method and cast to ``float``."""
-    return float(np.asarray(method(**options), dtype=float))
+    return float(np.asarray(method(**options), dtype=float).item())
 
 
 def _map_scalar_real(
@@ -183,7 +282,7 @@ def _kurt_raw_from_method(
         value = method(excess=False, **options)
     except TypeError:
         value = method(**options)
-    return float(np.asarray(value, dtype=float))
+    return float(np.asarray(value, dtype=float).item())
 
 
 def _discrete_mass_table(

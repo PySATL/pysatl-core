@@ -13,7 +13,8 @@ __license__ = "SPDX-License-Identifier: MIT"
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from copy import deepcopy
+from copy import copy, deepcopy
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Self, cast
 
 from pysatl_core.distributions.strategies import (
@@ -21,7 +22,7 @@ from pysatl_core.distributions.strategies import (
     ComputationStrategy,
     SamplingStrategy,
 )
-from pysatl_core.types import DEFAULT_ANALYTICAL_COMPUTATION_LABEL, NumericArray
+from pysatl_core.types import DEFAULT_ENTRY_COMPUTATION_LABEL, NumericArray
 
 _KEEP: object = object()
 
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
     from pysatl_core.distributions.computations.computation import AnalyticalComputation
     from pysatl_core.distributions.computations.options import StepOptions
+    from pysatl_core.distributions.policies import ComputationPolicy
     from pysatl_core.distributions.support import Support
     from pysatl_core.types import (
         DistributionType,
@@ -53,11 +55,10 @@ class Distribution(ABC):
     ----------
     distribution_type : DistributionType
         Type information about the distribution (kind, dimension, etc.).
-    analytical_computations : Mapping
-        Distribution-provided characteristic methods.
-        For non-transformed distributions every method in this mapping is
-        fully analytical, so this mapping matches the set of loops with
-        ``is_analytical=True`` in the graph view.
+    entry_computations : Mapping
+        Read-only view of distribution-provided starting methods, keyed by
+        characteristic and label. Presence does not imply an analytical
+        derivation chain.
     sampling_strategy : SamplingStrategy
         Strategy for generating random samples.
     computation_strategy : ComputationStrategy
@@ -83,13 +84,14 @@ class Distribution(ABC):
     def __init__(
         self,
         distribution_type: DistributionType,
-        analytical_computations: Mapping[
+        entry_computations: Mapping[
             GenericCharacteristicName,
             (AnalyticalComputation[Any, Any] | Mapping[LabelName, AnalyticalComputation[Any, Any]]),
         ],
         support: Support | None = None,
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
         """
         Initialize common distribution state.
@@ -98,10 +100,9 @@ class Distribution(ABC):
         ----------
         distribution_type : DistributionType
             Type information about the distribution (kind, dimension, etc.).
-        analytical_computations : Mapping
+        entry_computations : Mapping
             Distribution-provided characteristic methods.
-            For non-transformed distributions these methods are fully
-            analytical.
+            These methods need not be analytical.
 
             .. note::
                 Each characteristic callable should accept and return NumPy
@@ -118,29 +119,34 @@ class Distribution(ABC):
         from pysatl_core.distributions.strategies import DefaultComputationStrategy
         from pysatl_core.sampling.default import DefaultSamplingUnivariateStrategy
 
+        self._computation_identity = object()
+        self._computation_policy = computation_policy
         self._distribution_type = distribution_type
-        normalized_analytical: dict[
+        normalized_entries: dict[
             GenericCharacteristicName, dict[LabelName, AnalyticalComputation[Any, Any]]
         ] = {}
-        for characteristic_name, methods in analytical_computations.items():
+        for characteristic_name, methods in entry_computations.items():
             if isinstance(methods, Mapping):
-                normalized_analytical[characteristic_name] = dict(methods)
+                normalized_entries[characteristic_name] = dict(methods)
             else:
-                normalized_analytical[characteristic_name] = {
-                    DEFAULT_ANALYTICAL_COMPUTATION_LABEL: methods
-                }
+                normalized_entries[characteristic_name] = {DEFAULT_ENTRY_COMPUTATION_LABEL: methods}
 
-        if not normalized_analytical:
-            raise ValueError("Distribution requires at least one analytical computation.")
+        if not normalized_entries:
+            raise ValueError("Distribution requires at least one entry computation.")
 
-        for characteristic_name, labeled_methods in normalized_analytical.items():
+        for characteristic_name, labeled_methods in normalized_entries.items():
             if not labeled_methods:
                 raise ValueError(
                     f"Characteristic '{characteristic_name}' must provide at least one "
-                    "analytical computation."
+                    "entry computation."
                 )
 
-        self._analytical_computations = normalized_analytical
+        self._entry_computations = MappingProxyType(
+            {
+                characteristic_name: MappingProxyType(labeled_methods)
+                for characteristic_name, labeled_methods in normalized_entries.items()
+            }
+        )
         self._support = support
         self._sampling_strategy = sampling_strategy or DefaultSamplingUnivariateStrategy()
         self._computation_strategy = computation_strategy or DefaultComputationStrategy()
@@ -151,47 +157,54 @@ class Distribution(ABC):
         return self._distribution_type
 
     @property
-    def analytical_computations(
+    def entry_computations(
         self,
     ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, AnalyticalComputation[Any, Any]]]:
         """
-        Return distribution-provided characteristic methods.
+        Return the read-only mapping of distribution-provided entry methods.
 
-        For non-transformed distributions this mapping coincides with
-        graph loops marked as ``is_analytical=True``.
+        Both mapping levels are immutable views. The methods themselves are
+        created when the distribution is constructed.
         """
-        return self._analytical_computations
+        return self._entry_computations
 
-    def loop_is_analytical(
-        self,
-        characteristic_name: GenericCharacteristicName,
-        label_name: LabelName,
-    ) -> bool:
-        """
-        Tell whether a self-loop method is fully analytical in the graph.
+    @property
+    def bases(self) -> Mapping[str, Distribution]:
+        return MappingProxyType({})
 
-        Parameters
-        ----------
-        characteristic_name : GenericCharacteristicName
-            Characteristic name of the self-loop.
-        label_name : LabelName
-            Label of the analytical computation variant.
+    @property
+    def operation_state(self) -> Any:
+        return None
 
-        Returns
-        -------
-        bool
-            ``True`` when every required predecessor in the transformation
-            chain is analytical.
+    @property
+    def computation_policy(self) -> ComputationPolicy:
+        from pysatl_core.distributions.policies import DEFAULT_COMPUTATION_POLICY
 
-        Notes
-        -----
-        Presence in ``analytical_computations`` means that a characteristic
-        has at least one analytical ancestor in its derivation chain.
-        For non-transformed distributions these notions coincide, therefore
-        this method always returns ``True``.
-        """
-        _ = characteristic_name, label_name
-        return True
+        return self._computation_policy or DEFAULT_COMPUTATION_POLICY
+
+    def with_computation_policy(self, policy: ComputationPolicy | None) -> Self:
+        """Copy preferences while retaining the same immutable parent snapshots."""
+        from pysatl_core.transformations.transformation_method import TransformationMethod
+
+        cloned = copy(self)
+        cloned._computation_identity = object()
+        cloned._computation_policy = policy
+        cloned._entry_computations = MappingProxyType(
+            {
+                target: MappingProxyType(
+                    {
+                        name: TransformationMethod(
+                            spec=method.spec, owner=cloned, transformation=method.transformation
+                        )
+                        if isinstance(method, TransformationMethod)
+                        else method
+                        for name, method in variants.items()
+                    }
+                )
+                for target, variants in self.entry_computations.items()
+            }
+        )
+        return cloned
 
     @property
     def sampling_strategy(self) -> SamplingStrategy:
@@ -257,14 +270,16 @@ class Distribution(ABC):
 
     def with_sampling_strategy(self, sampling_strategy: SamplingStrategy | None) -> Self:
         """Return a copy of this distribution with an updated sampling strategy."""
-        return cast(Self, self._clone_with_strategies(sampling_strategy=sampling_strategy))
+        return cast(
+            Self, self._clone_with_strategies(sampling_strategy=sampling_strategy)
+        ).with_computation_policy(self.computation_policy)
 
     def with_computation_strategy(self, computation_strategy: ComputationStrategy | None) -> Self:
         """Return a copy of this distribution with an updated computation strategy."""
         return cast(
             Self,
             self._clone_with_strategies(computation_strategy=computation_strategy),
-        )
+        ).with_computation_policy(self.computation_policy)
 
     def with_strategies(
         self,
@@ -279,7 +294,7 @@ class Distribution(ABC):
                 sampling_strategy=sampling_strategy,
                 computation_strategy=computation_strategy,
             ),
-        )
+        ).with_computation_policy(self.computation_policy)
 
     def query_method(
         self,
@@ -288,6 +303,8 @@ class Distribution(ABC):
         *,
         characteristic_options: Mapping[str, Any] | None = None,
         computation_defaults: Mapping[str, Any] | None = None,
+        domain: tuple[float, float] | None = None,
+        variant_name: LabelName | None = None,
     ) -> Method[Any, Any]:
         """
         Query a computation method for a specific characteristic.
@@ -308,7 +325,7 @@ class Distribution(ABC):
         computation_defaults : Mapping[str, Any] | None, default=None
             Per-call computation option defaults.  Override the strategy-level
             defaults and hardcoded descriptor defaults, but are overridden by
-            per-step values in ``options``.  Do **not** affect the cache key.
+            per-step values in ``options``.  Both option kinds affect the preparation cache key.
 
         Returns
         -------
@@ -321,10 +338,19 @@ class Distribution(ABC):
             options,
             characteristic_options=characteristic_options,
             computation_defaults=computation_defaults,
+            domain=domain,
+            variant_name=variant_name,
         )
 
     def explain_computation_path(
-        self, characteristic_name: GenericCharacteristicName
+        self,
+        characteristic_name: GenericCharacteristicName,
+        options: StepOptions | None = None,
+        *,
+        characteristic_options: Mapping[str, Any] | None = None,
+        computation_defaults: Mapping[str, Any] | None = None,
+        domain: tuple[float, float] | None = None,
+        variant_name: LabelName | None = None,
     ) -> ComputationPlan:
         """
         Describe how the attached computation strategy will compute a characteristic.
@@ -347,7 +373,15 @@ class Distribution(ABC):
         ComputationPlan
             The plan describing the resolution path.
         """
-        return self.computation_strategy.explain_computation_path(characteristic_name, self)
+        return self.computation_strategy.explain_computation_path(
+            characteristic_name,
+            self,
+            options,
+            characteristic_options=characteristic_options,
+            computation_defaults=computation_defaults,
+            domain=domain,
+            variant_name=variant_name,
+        )
 
     def calculate_characteristic(
         self,
@@ -357,6 +391,8 @@ class Distribution(ABC):
         *,
         characteristic_options: Mapping[str, Any] | None = None,
         computation_defaults: Mapping[str, Any] | None = None,
+        domain: tuple[float, float] | None = None,
+        variant_name: LabelName | None = None,
     ) -> Any:
         """
         Calculate a characteristic at the given value.
@@ -386,6 +422,8 @@ class Distribution(ABC):
             options,
             characteristic_options=characteristic_options,
             computation_defaults=computation_defaults,
+            domain=domain,
+            variant_name=variant_name,
         )(value)
 
     def sample(self, n: int, **options: Any) -> NumericArray:

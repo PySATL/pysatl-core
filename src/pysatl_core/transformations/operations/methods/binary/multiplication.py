@@ -34,7 +34,7 @@ from pysatl_core.transformations.operations.methods.binary.base import (
     _requirements_both,
 )
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL,
     CharacteristicName,
     ComplexArray,
     ComputationFunc,
@@ -46,9 +46,7 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
-    from pysatl_core.transformations.operations.distributions.binary.multiplication import (
-        MultiplicationBinaryDistribution,
-    )
+    from pysatl_core.transformations.operation_state import OperationState
 
 _LEFT_ROLE: ParentRole = "left"
 _RIGHT_ROLE: ParentRole = "right"
@@ -56,7 +54,7 @@ _MAX_MOMENT_ORDER = 4
 
 
 def _compute_multiplication_raw_moments(
-    _distribution: MultiplicationBinaryDistribution,
+    _distribution: OperationState,
     sources: ResolvedSourceMethods,
     max_order: int = _MAX_MOMENT_ORDER,
     **options: Any,
@@ -90,7 +88,7 @@ def _compute_multiplication_raw_moments(
 
 
 def _make_mean(
-    distribution: MultiplicationBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed mean."""
@@ -102,7 +100,7 @@ def _make_mean(
 
 
 def _make_var(
-    distribution: MultiplicationBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed variance."""
@@ -114,7 +112,7 @@ def _make_var(
 
 
 def _make_skew(
-    distribution: MultiplicationBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed skewness."""
@@ -126,7 +124,7 @@ def _make_skew(
 
 
 def _make_kurt(
-    distribution: MultiplicationBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed raw or excess kurtosis."""
@@ -138,7 +136,7 @@ def _make_kurt(
 
 
 def _make_cf(
-    distribution: MultiplicationBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, ComplexArray]:
     """Build transformed characteristic function."""
@@ -183,7 +181,7 @@ def _make_cf(
 
 
 def _make_continuous_pdf(
-    distribution: MultiplicationBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous PDF."""
@@ -208,7 +206,7 @@ def _make_continuous_pdf(
 
 
 def _make_continuous_cdf(
-    distribution: MultiplicationBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous CDF."""
@@ -256,7 +254,7 @@ def _make_continuous_cdf(
 
 
 def _make_continuous_ppf_for_multiplication(
-    distribution: MultiplicationBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous PPF for multiplication operation."""
@@ -269,19 +267,19 @@ def _make_continuous_ppf_for_multiplication(
 
 DEFAULT_BINARY_MULTIPLICATION_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.MEAN: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.MEAN),
             _make_mean,
         )
     },
     CharacteristicName.VAR: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.MEAN, CharacteristicName.VAR),
             _make_var,
         )
     },
     CharacteristicName.SKEW: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(
                 CharacteristicName.MEAN,
                 CharacteristicName.VAR,
@@ -291,7 +289,7 @@ DEFAULT_BINARY_MULTIPLICATION_COMMON_TRANSFORMATION_METHODS: TransformationMetho
         )
     },
     CharacteristicName.KURT: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(
                 CharacteristicName.MEAN,
                 CharacteristicName.VAR,
@@ -305,7 +303,7 @@ DEFAULT_BINARY_MULTIPLICATION_COMMON_TRANSFORMATION_METHODS: TransformationMetho
 
 DEFAULT_BINARY_MULTIPLICATION_CONTINUOUS_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.CF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             {
                 _LEFT_ROLE: (CharacteristicName.CF,),
                 _RIGHT_ROLE: (CharacteristicName.PDF,),
@@ -314,7 +312,7 @@ DEFAULT_BINARY_MULTIPLICATION_CONTINUOUS_TRANSFORMATION_METHODS: TransformationM
         )
     },
     CharacteristicName.CDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             {
                 _LEFT_ROLE: (CharacteristicName.CDF,),
                 _RIGHT_ROLE: (CharacteristicName.PDF,),
@@ -323,13 +321,13 @@ DEFAULT_BINARY_MULTIPLICATION_CONTINUOUS_TRANSFORMATION_METHODS: TransformationM
         )
     },
     CharacteristicName.PDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.PDF),
             _make_continuous_pdf,
         )
     },
     CharacteristicName.PPF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             {
                 _LEFT_ROLE: (CharacteristicName.CDF,),
                 _RIGHT_ROLE: (CharacteristicName.PDF,),
@@ -341,7 +339,7 @@ DEFAULT_BINARY_MULTIPLICATION_CONTINUOUS_TRANSFORMATION_METHODS: TransformationM
 
 DEFAULT_BINARY_MULTIPLICATION_DISCRETE_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.CF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             {
                 _LEFT_ROLE: (CharacteristicName.CF,),
                 _RIGHT_ROLE: (CharacteristicName.PMF,),
@@ -350,19 +348,19 @@ DEFAULT_BINARY_MULTIPLICATION_DISCRETE_TRANSFORMATION_METHODS: TransformationMet
         )
     },
     CharacteristicName.PMF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.PMF),
             _make_discrete_pmf,
         )
     },
     CharacteristicName.CDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.PMF),
             _make_discrete_cdf,
         )
     },
     CharacteristicName.PPF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.PMF),
             _make_discrete_ppf,
         )

@@ -11,24 +11,33 @@ __author__ = "Leonid Elkin, Mikhail Mikhailov, Irina Sergeeva"
 __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
 
+import math
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+import numpy as np
+
+from pysatl_core.distributions.computations.computation import EvaluatorMethod, FitterMethod
 from pysatl_core.distributions.computations.options import (
     EdgeOptionsDescriptor,
     ResolvedEdgeOptions,
     _BaseOption,
 )
 from pysatl_core.distributions.registry import characteristic_registry
+from pysatl_core.distributions.support import ContinuousSupport, ExplicitTableDiscreteSupport
 from pysatl_core.types import Method, NumericArray
 
-if TYPE_CHECKING:
-    from collections.abc import Hashable, Mapping
+_planning_stack: ContextVar[tuple[tuple[object, str], ...]] = ContextVar(
+    "planning_stack", default=()
+)
+_preparing_stack: ContextVar[tuple[tuple[object, str], ...]] = ContextVar(
+    "preparing_stack", default=()
+)
 
-    from pysatl_core.distributions.computations.computation import (
-        AnalyticalComputation,
-        FittedComputationMethod,
-    )
+if TYPE_CHECKING:
+    from collections.abc import Hashable, Iterator, Mapping
+
     from pysatl_core.distributions.computations.options import StepOptions
     from pysatl_core.distributions.distribution import Distribution
     from pysatl_core.distributions.registry.graph import RegistryView
@@ -56,8 +65,7 @@ class ComputationStep:
     sources : tuple[GenericCharacteristicName, ...]
         Characteristics consumed by this step.
     edge_kind : str
-        Underlying edge kind: ``"analytical_loop"``,
-        ``"transformation_loop"`` or ``"computation"``.
+        Underlying edge kind: ``"entry_loop"`` or ``"computation"``.
     method_name : str
         Human-readable identifier of the underlying method (descriptor
         ``name`` when available, otherwise ``target``).
@@ -84,7 +92,7 @@ class ComputationPlan:
         Characteristic the plan resolves.
     source : GenericCharacteristicName
         Starting characteristic of the plan (a self-loop characteristic
-        in :attr:`Distribution.analytical_computations`).
+        in :attr:`Distribution.entry_computations`).
     steps : tuple[ComputationStep, ...]
         Ordered sequence of steps.  For a single-loop plan there is
         exactly one step ``source -> source``; for a conversion plan
@@ -95,6 +103,11 @@ class ComputationPlan:
     target: GenericCharacteristicName
     source: GenericCharacteristicName
     steps: tuple[ComputationStep, ...]
+    variant_name: str | None = None
+    mode: str = "evaluate"
+    domain: tuple[float, float] | None = None
+    dependencies: tuple[ParentComputationPlan, ...] = ()
+    source_plan: ComputationPlan | None = None
 
     def required_options(self) -> tuple[str, ...]:
         """
@@ -129,7 +142,7 @@ class ComputationPlan:
         Return the names of all *computation* options across all steps.
 
         These are fitter-specific options that control numerical algorithms.
-        They do **not** affect the cache key.
+        Both computation and characteristic options affect prepared cache keys.
         """
         seen: dict[str, None] = {}
         for step in self.steps:
@@ -188,25 +201,38 @@ class ComputationPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class ParentComputationPlan:
+    """One role/characteristic dependency and the parent's own selected plan."""
+
+    role: str
+    characteristic: str
+    domain: tuple[float, float] | None
+    plan: ComputationPlan
+
+
+@dataclass(frozen=True, slots=True)
+class _DependencyExecution:
+    parent: Distribution
+    public: ParentComputationPlan
+
+
+@dataclass(frozen=True, slots=True)
 class _CachedPlan:
-    """
-    Internal companion to :class:`ComputationPlan` that retains references
-    to the actual graph primitives required for execution.
-
-    Attributes
-    ----------
-    plan : ComputationPlan
-        Public representation of the plan.
-    loop_method : Method | None
-        Loop method when the plan resolves through a single self-loop;
-        ``None`` for multi-edge conversion plans.
-    edges : tuple[ComputationEdgeMeta, ...]
-        Conversion edges along the plan.  Empty when ``loop_method`` is set.
-    """
-
     plan: ComputationPlan
     loop_method: Method[Any, Any] | None
     edges: tuple[ComputationEdgeMeta, ...]
+    dependencies: tuple[_DependencyExecution, ...] = ()
+    effective_options: dict[str, Any] = field(default_factory=dict)
+    source_plan: ComputationPlan | None = None
+    edge_options: tuple[dict[str, Any], ...] = ()
+    extra_plans: tuple[ComputationPlan, ...] = ()
+    distribution_identity: object = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedMethod:
+    method: Method[Any, Any]
+    token: object = field(default_factory=object)
 
 
 # --------------------------------------------------------------------------- #
@@ -276,7 +302,7 @@ def _resolve_option_group(
 
 
 def _resolve_step_options(
-    edge: ComputationEdgeMeta,
+    descriptor: EdgeOptionsDescriptor,
     step_idx: int,
     step_options: StepOptions | None,
     characteristic_options: Mapping[str, Any],
@@ -292,15 +318,15 @@ def _resolve_step_options(
         2. ``characteristic_options`` shared dict
         3. Declared ``CharacteristicOption.default``
 
-    *Computation options* (do NOT affect cache key, fitter-specific):
+    *Computation options* (affect cache key, fitter-specific):
         1. ``step_options[step_idx].values`` for keys that are computation options
         2. ``computation_defaults`` dict
         3. Declared ``ComputationOption.default``
 
     Parameters
     ----------
-    edge : ComputationEdgeMeta
-        The edge being resolved.
+    descriptor : EdgeOptionsDescriptor
+        Option contract of the step being resolved.
     step_idx : int
         0-based step index (used to look up per-step overrides).
     step_options : StepOptions | None
@@ -316,7 +342,6 @@ def _resolve_step_options(
         ``(char_resolved, comp_resolved)`` — characteristic and computation
         option dicts respectively.
     """
-    descriptor = edge.options_descriptor
     step_resolved = step_options.get(step_idx) if step_options else None
     per_step_values: dict[str, Any] = step_resolved.values if step_resolved is not None else {}
 
@@ -342,14 +367,7 @@ def _resolve_step_options(
 
 
 class ComputationStrategy(Protocol):
-    """
-    Protocol for strategies that resolve computation methods for characteristics.
-
-    Attributes
-    ----------
-    enable_caching : bool
-        Whether to cache fitted computation methods.
-    """
+    """Strategies plan without preparation and execute the exact returned plan."""
 
     def query_method(
         self,
@@ -359,299 +377,461 @@ class ComputationStrategy(Protocol):
         *,
         characteristic_options: Mapping[str, Any] | None = None,
         computation_defaults: Mapping[str, Any] | None = None,
+        domain: tuple[float, float] | None = None,
+        variant_name: LabelName | None = None,
     ) -> Method[Any, Any]: ...
 
     def explain_computation_path(
-        self, state: GenericCharacteristicName, distr: Distribution
-    ) -> ComputationPlan:
-        """
-        Describe how this strategy will compute ``state`` for ``distr``.
+        self,
+        state: GenericCharacteristicName,
+        distr: Distribution,
+        options: StepOptions | None = None,
+        *,
+        characteristic_options: Mapping[str, Any] | None = None,
+        computation_defaults: Mapping[str, Any] | None = None,
+        domain: tuple[float, float] | None = None,
+        variant_name: LabelName | None = None,
+    ) -> ComputationPlan: ...
 
-        Returns an :class:`ComputationPlan` that lists every step the
-        strategy will perform along with the option descriptors it will
-        consult at each step.  Implementations are expected to *fix* the
-        returned plan internally so that a subsequent call to
-        :meth:`query_method` for the same ``(distr, state)`` follows
-        the same path even if the strategy makes non-deterministic
-        choices.
-        """
-        ...
+    def prepare_plan(self, plan: ComputationPlan, distr: Distribution) -> Method[Any, Any]: ...
+
+
+class _PreparedInputs:
+    """Distribution interface with the chosen, already prepared source methods."""
+
+    def __init__(self, distribution: Distribution, methods: Mapping[str, Method[Any, Any]]) -> None:
+        self._distribution = distribution
+        self._methods = dict(methods)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._distribution, name)
+
+    def query_method(self, state: str, *args: Any, **kwargs: Any) -> Method[Any, Any]:
+        if state in self._methods:
+            method = self._methods[state]
+            support = self._distribution.support
+            if state not in {"pdf", "pmf", "cdf"} or not isinstance(support, ContinuousSupport):
+                return method
+
+            # Numerical conversions may inspect outside a finite support. Apply
+            # exact probability boundaries without evaluating a bounded fitter there.
+            def bounded(data: Any, **options: Any) -> Any:
+                array = np.asarray(data, dtype=float)
+                flat = array.reshape(-1)
+                outside = (flat < support.left) | (flat > support.right)
+                if not np.any(outside):
+                    return method(data, **options)
+                values = np.zeros(flat.shape, dtype=float)
+                if state == "cdf":
+                    values[flat > support.right] = 1.0
+                inside = ~outside
+                if np.any(inside):
+                    values[inside] = np.asarray(method(flat[inside], **options)).reshape(-1)
+                return values.reshape(array.shape)
+
+            return cast(Method[Any, Any], bounded)
+        return self._distribution.query_method(state, *args, **kwargs)
+
+
+class _NoPlan(RuntimeError):
+    pass
+
+
+class _DependencyCycle(_NoPlan):
+    pass
 
 
 class DefaultComputationStrategy:
-    """
-    Default strategy for resolving characteristic computation methods.
+    """Plan own variants and conversions, delegating parents through their policy.
 
-    This strategy first checks for analytical implementations provided by
-    the distribution. If none exists, it walks the characteristic graph
-    to find a conversion path from an analytical characteristic to the
-    target characteristic.
-
-    Parameters
-    ----------
-    enable_caching : bool, default=False
-        If True, cache fitted conversions to avoid repeated fitting.
-    computation_defaults : Mapping[str, Any] | None, default=None
-        Strategy-level defaults for computation options.  These sit between
-        the hardcoded ``ComputationOption.default`` and any per-step caller
-        override.  Resolution order (highest priority first):
-
-        1. Per-step caller override (``options`` argument to
-           :meth:`query_method`).
-        2. ``computation_defaults`` supplied here.
-        3. Hardcoded ``ComputationOption.default`` on the descriptor.
-
-        Example::
-
-            strategy = DefaultComputationStrategy(
-                enable_caching=True,
-                computation_defaults={"max_iter": 100, "limit": 50},
-            )
-
-    Attributes
-    ----------
-    _enable_caching : bool
-        Whether caching is enabled.
-    _computation_defaults : dict[str, Any]
-        Strategy-level computation option defaults.
-    _cache : dict
-        Cache of fitted computation methods keyed by
-        ``(distr_id, edge_id, target, frozen_all_options)`` so that
-        different option sets (both characteristic and computation) produce
-        independent cache entries.  Characteristic options affect the
-        *meaning* of the result; computation options affect the *accuracy*
-        of the fitted callable — both must be part of the key.
-    _path_cache : dict
-        Cache of resolved execution plans keyed by ``(distr_id, target)``.
-        Lets repeated ``query_method`` calls reuse the path produced by a
-        previous ``explain_computation_path`` / ``query_method`` and keeps both methods in
-        sync for non-deterministic strategies.
-    _resolving : dict[int, set[str]]
-        Tracking of currently resolving characteristics to detect cycles.
-    _char_options_stack : list[dict[str, Any]]
-        Stack of characteristic-options dicts, one entry per active
-        query_method call.  When a fitter on step N calls
-        distribution.query_method(intermediate) recursively, the strategy
-        picks up the characteristic options from the top of this stack so
-        they are propagated automatically without the fitter needing to
-        forward them explicitly.
+    Plans pin choices for the complete request. Prepared keys retain snapshot
+    identities, effective options, domains and dependency tokens (#150). Entry
+    bindings are reusable; conversion evaluators remain uncacheable.
     """
 
     def __init__(
-        self,
-        enable_caching: bool = False,
-        computation_defaults: Mapping[str, Any] | None = None,
+        self, enable_caching: bool = False, computation_defaults: Mapping[str, Any] | None = None
     ) -> None:
         self._enable_caching = enable_caching
-        self._computation_defaults: dict[str, Any] = dict(computation_defaults or {})
-        self._cache: dict[
-            tuple[int, int, GenericCharacteristicName, frozenset[tuple[str, Hashable]]],
-            FittedComputationMethod[Any, Any],
-        ] = {}
-        self._path_cache: dict[tuple[int, GenericCharacteristicName], _CachedPlan] = {}
-        self._resolving: dict[int, set[GenericCharacteristicName]] = {}
-        self._char_options_stack: list[dict[str, Any]] = []
+        self._computation_defaults = dict(computation_defaults or {})
+        self._cache: dict[Hashable, _PreparedMethod] = {}
+        self._entry_cache: dict[Hashable, _PreparedMethod] = {}
+        self._path_cache: dict[Hashable, _CachedPlan] = {}
+        self._plans: dict[int, _CachedPlan] = {}
+        self._routes: dict[tuple[object, str, str], tuple[ComputationEdgeMeta, ...]] = {}
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> DefaultComputationStrategy:
+        from copy import copy
+
+        cloned = copy(self)
+        cloned._cache = {}
+        cloned._entry_cache = {}
+        cloned._path_cache = {}
+        cloned._plans = {}
+        cloned._routes = {}
+        cloned._computation_defaults = dict(self._computation_defaults)
+        return cloned
 
     @property
     def is_caching_enabled(self) -> bool:
         return self._enable_caching
 
-    # ------------------------------------------------------------------ #
-    # Cycle detection helpers
-    # ------------------------------------------------------------------ #
-
-    def _push_guard(self, distr: Distribution, state: GenericCharacteristicName) -> None:
-        """
-        Push a characteristic onto the resolution stack to detect cycles.
-
-        Raises
-        ------
-        RuntimeError
-            If a cycle is detected during resolution.
-        """
-        key = id(distr)
-        seen = self._resolving.setdefault(key, set())
-        if state in seen:
-            raise RuntimeError(
-                f"Cycle detected while resolving '{state}'. "
-                "Provide at least one analytical base characteristic in the distribution."
-            )
-        seen.add(state)
-
-    def _pop_guard(self, distr: Distribution, state: GenericCharacteristicName) -> None:
-        """Pop a characteristic from the resolution stack."""
-        key = id(distr)
-        seen = self._resolving.get(key)
-        if seen is not None:
-            seen.discard(state)
-            if not seen:
-                self._resolving.pop(key, None)
-
-    # ------------------------------------------------------------------ #
-    # Method picking helpers
-    # ------------------------------------------------------------------ #
-
     @staticmethod
-    def _pick_analytical_method(
-        state: GenericCharacteristicName,
-        methods: Mapping[LabelName, AnalyticalComputation[Any, Any]],
-    ) -> AnalyticalComputation[Any, Any]:
-        """
-        Pick the first available analytical method for a characteristic.
-
-        Raises
-        ------
-        RuntimeError
-            If no labeled analytical methods are available for the characteristic.
-        """
-        try:
-            return next(iter(methods.values()))
-        except StopIteration as exc:
-            raise RuntimeError(
-                f"Characteristic '{state}' provides no labeled analytical computations."
-            ) from exc
-
-    @staticmethod
-    def _pick_loop_edge(
-        state: GenericCharacteristicName,
-        view: RegistryView,
-    ) -> EdgeMeta | None:
-        """
-        Pick the first available self-loop edge for a characteristic in a view.
-        """
+    def _pick_loop_edge(state: GenericCharacteristicName, view: RegistryView) -> EdgeMeta | None:
         loops = view.variants(state, state)
-        if not loops:
+        return next(iter(loops.values())) if loops else None
+
+    def _remember(self, key: Hashable, cached: _CachedPlan) -> ComputationPlan:
+        self._path_cache[key] = cached
+        self._plans[id(cached.plan)] = cached
+        return cached.plan
+
+    @staticmethod
+    def _domain(domain: tuple[float, float] | None) -> tuple[float, float] | None:
+        if domain is None:
             return None
-        return next(iter(loops.values()))
+        if len(domain) != 2:
+            raise ValueError("domain must have two endpoints.")
+        left, right = map(float, domain)
+        if math.isnan(left) or math.isnan(right) or left > right:
+            raise ValueError("domain must be ordered and cannot contain NaN.")
+        return left, right
 
     @staticmethod
-    def _loop_method(loop_edge: EdgeMeta) -> Method[Any, Any]:
-        """Return the loop-edge underlying method as a :data:`Method`."""
-        return cast(Method[Any, Any], loop_edge.method)
+    def _support_domain(distr: Distribution) -> tuple[float, float] | None:
+        support = distr.support
+        if isinstance(support, ContinuousSupport):
+            return float(support.left), float(support.right)
+        if isinstance(support, ExplicitTableDiscreteSupport):
+            points = np.asarray(support.points, dtype=float)
+            return float(points.min()), float(points.max())
+        return None
 
-    # ------------------------------------------------------------------ #
-    # Plan building (introspection + caching of paths)
-    # ------------------------------------------------------------------ #
+    def _entry_plan(
+        self,
+        distr: Distribution,
+        state: str,
+        name: str,
+        method: Method[Any, Any],
+        domain: tuple[float, float] | None,
+        options: StepOptions | None,
+        char: Mapping[str, Any],
+        comp: Mapping[str, Any],
+    ) -> _CachedPlan:
+        from pysatl_core.transformations.transformation_method import TransformationMethod
 
-    @staticmethod
-    def _step_for_loop(state: GenericCharacteristicName, loop_edge: EdgeMeta) -> ComputationStep:
-        return ComputationStep(
-            target=state,
-            sources=(state,),
-            edge_kind=loop_edge.edge_kind(),
-            method_name=getattr(loop_edge.method, "target", state),
-            options_descriptor=EdgeOptionsDescriptor(),
+        spec = method.spec if isinstance(method, TransformationMethod) else None
+        coverage = domain
+        if spec is not None and spec.requires_finite_domain:
+            coverage = domain or ((0.0, 1.0) if state == "ppf" else self._support_domain(distr))
+            if (
+                coverage is None
+                or not all(math.isfinite(x) for x in coverage)
+                or coverage[0] >= coverage[1]
+            ):
+                raise _NoPlan(f"Variant '{name}' needs a known finite domain.")
+        if spec is not None and spec.coverage is not None:
+            required = coverage or self._support_domain(distr)
+            if required is None or required[0] < spec.coverage[0] or required[1] > spec.coverage[1]:
+                raise _NoPlan(f"Variant '{name}' does not cover the required domain.")
+            coverage = required
+        descriptor = (
+            spec.options_descriptor if spec and spec.options_descriptor else EdgeOptionsDescriptor()
         )
-
-    @staticmethod
-    def _step_for_edge(edge: ComputationEdgeMeta) -> ComputationStep:
-        method = edge.method
-        return ComputationStep(
-            target=method.target,
-            sources=tuple(method.sources),
-            edge_kind=edge.edge_kind(),
-            method_name=edge.options_descriptor.name or method.target,
-            options_descriptor=edge.options_descriptor,
+        char_resolved, comp_resolved = _resolve_step_options(descriptor, 0, options, char, comp)
+        effective = {**char_resolved, **comp_resolved}
+        dependencies = []
+        if spec is not None:
+            state_data = distr.operation_state
+            requirements = cast("Mapping[str, tuple[str, ...]]", spec.source_requirements)
+            for role, characteristics in requirements.items():
+                parent = distr.bases[role]
+                for characteristic in characteristics:
+                    required_domain = coverage
+                    if spec.dependency_domains is not None:
+                        required_domain = spec.dependency_domains(
+                            state_data, coverage, role, characteristic
+                        )
+                    request: dict[str, Any] = {
+                        "domain": required_domain,
+                        "characteristic_options": dict(char),
+                        "computation_defaults": dict(comp),
+                    }
+                    if spec.dependency_options is not None:
+                        request.update(
+                            spec.dependency_options(
+                                state_data, coverage, role, characteristic, effective
+                            )
+                        )
+                    parent_plan = distr.computation_policy.plan_parent(
+                        parent, characteristic, **request
+                    )
+                    required_domain = self._domain(request.get("domain"))
+                    if (
+                        required_domain is not None
+                        and parent_plan.domain is not None
+                        and (
+                            parent_plan.domain[0] > required_domain[0]
+                            or parent_plan.domain[1] < required_domain[1]
+                        )
+                    ):
+                        raise _NoPlan("The parent strategy returned insufficient domain coverage.")
+                    dependencies.append(
+                        _DependencyExecution(
+                            parent,
+                            ParentComputationPlan(
+                                role, characteristic, parent_plan.domain, parent_plan
+                            ),
+                        )
+                    )
+        step = ComputationStep(state, (state,), "entry_loop", name, descriptor)
+        public = ComputationPlan(
+            state,
+            state,
+            (step,),
+            name,
+            spec.mode if spec is not None else "evaluate",
+            coverage,
+            tuple(dep.public for dep in dependencies),
         )
-
-    def _build_plan(self, distr: Distribution, state: GenericCharacteristicName) -> _CachedPlan:
-        """
-        Resolve ``state`` against the registry and build a :class:`_CachedPlan`.
-
-        This method does **not** perform any fitting -- it only chooses the
-        loop / conversion path the strategy will use.  The plan is cached
-        so subsequent ``query_method`` calls for the same ``(distr, state)``
-        follow exactly the same edges.
-        """
-        cache_key = (id(distr), state)
-        cached = self._path_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
-        if not distr.analytical_computations:
-            raise RuntimeError(
-                "Distribution provides no analytical computations to ground conversions."
-            )
-
-        registry = characteristic_registry()
-
-        # Non-registry characteristics: use the distribution-supplied analytical method.
-        if state not in registry.declared_characteristics:
-            if state in distr.analytical_computations:
-                method = self._pick_analytical_method(state, distr.analytical_computations[state])
-                step = ComputationStep(
-                    target=state,
-                    sources=(state,),
-                    edge_kind="analytical_loop",
-                    method_name=getattr(method, "target", state),
-                    options_descriptor=EdgeOptionsDescriptor(),
-                )
-                plan = _CachedPlan(
-                    plan=ComputationPlan(target=state, source=state, steps=(step,)),
-                    loop_method=cast(Method[Any, Any], method),
-                    edges=(),
-                )
-                self._path_cache[cache_key] = plan
-                return plan
-            raise RuntimeError(
-                f"Characteristic '{state}' is not declared in the registry and has no "
-                "analytical implementation in the distribution."
-            )
-
-        view = registry.view(distr)
-
-        # Direct self-loop hit first.
-        loop_edge = self._pick_loop_edge(state, view)
-        if loop_edge is not None:
-            step = self._step_for_loop(state, loop_edge)
-            plan = _CachedPlan(
-                plan=ComputationPlan(target=state, source=state, steps=(step,)),
-                loop_method=self._loop_method(loop_edge),
-                edges=(),
-            )
-            self._path_cache[cache_key] = plan
-            return plan
-
-        # Otherwise: try each loop characteristic as a source.
-        for src in distr.analytical_computations:
-            if not view.variants(src, src):
-                continue
-
-            path = view.find_path(src, state)
-            if not path:
-                continue
-
-            steps = tuple(self._step_for_edge(edge) for edge in path)
-            plan = _CachedPlan(
-                plan=ComputationPlan(target=state, source=src, steps=steps),
-                loop_method=None,
-                edges=tuple(path),
-            )
-            self._path_cache[cache_key] = plan
-            return plan
-
-        raise RuntimeError(
-            f"No conversion path from any characteristic in analytical_computations to '{state}'."
+        return _CachedPlan(
+            public,
+            method,
+            (),
+            tuple(dependencies),
+            effective_options=effective,
+            distribution_identity=distr._computation_identity,
         )
-
-    # ------------------------------------------------------------------ #
-    # Public API
-    # ------------------------------------------------------------------ #
 
     def explain_computation_path(
-        self, state: GenericCharacteristicName, distr: Distribution
+        self,
+        state: GenericCharacteristicName,
+        distr: Distribution,
+        options: StepOptions | None = None,
+        *,
+        characteristic_options: Mapping[str, Any] | None = None,
+        computation_defaults: Mapping[str, Any] | None = None,
+        domain: tuple[float, float] | None = None,
+        variant_name: LabelName | None = None,
     ) -> ComputationPlan:
-        """
-        Describe and pin the plan that :meth:`query_method` will follow.
+        domain = self._domain(domain)
+        if state == "ppf" and domain is not None and (domain[0] < 0 or domain[1] > 1):
+            raise ValueError("PPF domain must be within [0, 1].")
+        char = dict(characteristic_options or {})
+        comp = self._computation_defaults | dict(computation_defaults or {})
+        key = (
+            distr._computation_identity,
+            state,
+            domain,
+            variant_name,
+            _freeze_options(char),
+            _freeze_options(comp),
+            tuple(sorted((i, _freeze_options(o.values)) for i, o in (options or {}).items())),
+        )
+        cached = self._path_cache.get(key)
+        if cached is not None:
+            return cached.plan
+        guard_key = (distr._computation_identity, state)
+        stack = _planning_stack.get()
+        if guard_key in stack:
+            raise _DependencyCycle(f"Cycle detected while planning '{state}'.")
+        token = _planning_stack.set(stack + (guard_key,))
+        try:
+            failures = []
+            cycles = []
+            registry = characteristic_registry()
+            view = registry.view(distr) if state in registry.declared_characteristics else None
+            variants = distr.entry_computations.get(state, {})
+            if variant_name is not None:
+                names = [variant_name] if variant_name in variants else []
+            else:
+                preferred = distr.computation_policy.preferred_variants.get(state, ())
+                default = None
+                if view is not None:
+                    edge = self._pick_loop_edge(state, view)
+                    if edge is not None:
+                        default = next(
+                            (
+                                name
+                                for name, loop in view.variants(state, state).items()
+                                if loop is edge
+                            ),
+                            None,
+                        )
+                order = [*preferred, *([default] if default else []), *variants]
+                names = list(dict.fromkeys(n for n in order if n in variants))
+            for name in names:
+                try:
+                    plan = self._entry_plan(
+                        distr, state, name, variants[name], domain, options, char, comp
+                    )
+                    return self._remember(key, plan)
+                except _NoPlan as exc:
+                    failures.append(str(exc))
+                    if isinstance(exc, _DependencyCycle):
+                        cycles.append(exc)
+            if view is not None and variant_name is None:
+                for source in distr.entry_computations:
+                    if source == state:
+                        continue
+                    route_key = (distr._computation_identity, source, state)
+                    path = self._routes.get(route_key)
+                    if path is None:
+                        found = view.find_path(source, state)
+                        path = tuple(found) if found else None
+                    if not path:
+                        continue
+                    for candidate in self._candidate_paths(view, source, state, path):
+                        try:
+                            cached = self._conversion_plan(
+                                distr, state, source, candidate, domain, options, char, comp
+                            )
+                            self._routes[route_key] = candidate
+                            return self._remember(key, cached)
+                        except _NoPlan as exc:
+                            failures.append(str(exc))
+                            if isinstance(exc, _DependencyCycle):
+                                cycles.append(exc)
+            if cycles:
+                raise _DependencyCycle(
+                    f"Cycle detected while planning '{state}'. No acyclic plan is applicable."
+                ) from cycles[0]
+            detail = "; ".join(failures)
+            raise _NoPlan(f"No applicable plan for '{state}' from entry_computations. {detail}")
+        finally:
+            _planning_stack.reset(token)
 
-        The returned :class:`ComputationPlan` lists every step (loop or
-        conversion edge) and the :class:`EdgeOptionsDescriptor` consulted at
-        that step.  The plan is cached per ``(distr, state)`` so that a
-        subsequent :meth:`query_method` call goes through the very same
-        edges -- this matters for non-deterministic strategy variants
-        and is also what allows the second call to skip the BFS pass.
-        """
-        return self._build_plan(distr, state).plan
+    @staticmethod
+    def _candidate_paths(
+        view: RegistryView, source: str, target: str, first: tuple[ComputationEdgeMeta, ...]
+    ) -> Iterator[tuple[ComputationEdgeMeta, ...]]:
+        """Preserve the old path first; try other graph paths if it is inapplicable."""
+        from collections import deque
+
+        from pysatl_core.distributions.registry.graph_primitives import ComputationEdgeMeta
+
+        yield first
+        queue: deque[tuple[str, tuple[ComputationEdgeMeta, ...], frozenset[str]]] = deque(
+            [(source, (), frozenset({source}))]
+        )
+        while queue:
+            node, path, visited = queue.popleft()
+            for destination, variants in view.successors(node).items():
+                if destination in visited:
+                    continue
+                for edge in variants.values():
+                    if not isinstance(edge, ComputationEdgeMeta):
+                        continue
+                    candidate = path + (edge,)
+                    if destination == target:
+                        if len(candidate) != len(first) or any(
+                            a is not b for a, b in zip(candidate, first, strict=True)
+                        ):
+                            yield candidate
+                    else:
+                        queue.append((destination, candidate, visited | {destination}))
+
+    def _conversion_plan(
+        self,
+        distr: Distribution,
+        state: str,
+        source: str,
+        edges: tuple[ComputationEdgeMeta, ...],
+        domain: tuple[float, float] | None,
+        options: StepOptions | None,
+        char: Mapping[str, Any],
+        comp: Mapping[str, Any],
+    ) -> _CachedPlan:
+        edge_options = []
+        for index, edge in enumerate(edges):
+            char_resolved, comp_resolved = _resolve_step_options(
+                edge.options_descriptor, index, options, char, comp
+            )
+            edge_options.append({**char_resolved, **comp_resolved})
+        domains: dict[str, tuple[float, float] | None] = {state: domain}
+        support_domain = self._support_domain(distr)
+        for edge, effective in reversed(tuple(zip(edges, edge_options, strict=True))):
+            needed = domains.get(edge.method.target)
+            for required in edge.method.sources:
+                required_domain = None
+                if required == "ppf":
+                    required_domain = (0.0, 1.0)
+                elif required == "cdf" and edge.method.target == "ppf":
+                    required_domain = support_domain
+                elif required == "cdf" and edge.method.target == "pdf" and needed is not None:
+                    h = float(effective.get("h", 1e-5))
+                    required_domain = (needed[0] - 2 * h, needed[1] + 2 * h)
+                elif required == "pdf" and edge.method.target == "cdf" and needed is not None:
+                    required_domain = (-math.inf, needed[1])
+                if required_domain is not None and support_domain is not None and required != "ppf":
+                    clipped = (
+                        max(required_domain[0], support_domain[0]),
+                        min(required_domain[1], support_domain[1]),
+                    )
+                    required_domain = clipped if clipped[0] < clipped[1] else support_domain
+                if required in domains:
+                    existing = domains[required]
+                    required_domain = (
+                        None
+                        if existing is None or required_domain is None
+                        else (
+                            min(existing[0], required_domain[0]),
+                            max(existing[1], required_domain[1]),
+                        )
+                    )
+                domains[required] = required_domain
+        source_plan = self.explain_computation_path(
+            source,
+            distr,
+            characteristic_options=char,
+            computation_defaults=comp,
+            domain=domains.get(source),
+        )
+        prepared_states = {source}
+        extra = []
+        for edge in edges:
+            for required in edge.method.sources:
+                if required not in prepared_states:
+                    extra.append(
+                        self.explain_computation_path(
+                            required,
+                            distr,
+                            characteristic_options=char,
+                            computation_defaults=comp,
+                            domain=domains.get(required),
+                        )
+                    )
+                    prepared_states.add(required)
+            prepared_states.add(edge.method.target)
+        steps = tuple(
+            ComputationStep(
+                e.method.target,
+                tuple(e.method.sources),
+                "computation",
+                e.options_descriptor.name or e.method.target,
+                e.options_descriptor,
+            )
+            for e in edges
+        )
+        public = ComputationPlan(
+            state,
+            source,
+            steps,
+            source_plan.variant_name,
+            source_plan.mode,
+            domain,
+            source_plan.dependencies,
+            source_plan,
+        )
+        return _CachedPlan(
+            public,
+            None,
+            edges,
+            source_plan=source_plan,
+            edge_options=tuple(edge_options),
+            extra_plans=tuple(extra),
+            distribution_identity=distr._computation_identity,
+        )
 
     def query_method(
         self,
@@ -661,137 +841,139 @@ class DefaultComputationStrategy:
         *,
         characteristic_options: Mapping[str, Any] | None = None,
         computation_defaults: Mapping[str, Any] | None = None,
+        domain: tuple[float, float] | None = None,
+        variant_name: LabelName | None = None,
     ) -> Method[Any, Any]:
-        """
-        Resolve a computation method for the target characteristic.
-
-        Resolution order:
-        1. Cached fitted method (if caching enabled)
-        2. Analytical implementation for non-registry characteristics
-        3. First self-loop from the registry view
-        4. Conversion path from loop characteristics via the graph
-
-        Parameters
-        ----------
-        state : str
-            Target characteristic name (e.g., "pdf", "cdf").
-        distr : Distribution
-            Distribution to compute the characteristic for.
-        options : StepOptions | None, default=None
-            Per-step options built via
-            :meth:`ComputationPlan.with_options`.  Each key is a 0-based
-            step index and each value is a :class:`ResolvedEdgeOptions`
-            produced by :meth:`EdgeOptionsDescriptor.with_values`.
-            When ``None``, every edge uses its declared defaults.
-        characteristic_options : Mapping[str, Any] | None, default=None
-            Shared characteristic options broadcast to **every step** that
-            declares a matching :class:`CharacteristicOption`.  These are
-            intrinsic to the characteristic (e.g. ``eps``, ``x0`` for PPF)
-            and affect the *meaning* of the result.  Per-step overrides in
-            ``options`` take precedence over this dict; the dict takes
-            precedence over the hardcoded ``CharacteristicOption.default``.
-        computation_defaults : Mapping[str, Any] | None, default=None
-            Per-call computation option defaults.  These override the
-            strategy-level ``computation_defaults`` set at construction time
-            and the hardcoded ``ComputationOption.default``, but are
-            overridden by per-step values in ``options``.
-
-        Returns
-        -------
-        Method
-            Callable that computes the characteristic.
-
-        Raises
-        ------
-        RuntimeError
-            If no analytical base exists, no conversion path is found,
-            or a cycle is detected.
-        """
-        cached_plan = self._build_plan(distr, state)
-
-        if cached_plan.loop_method is not None:
-            return cached_plan.loop_method
-
-        # Merge computation defaults: call-level overrides strategy-level.
-        effective_comp_defaults: dict[str, Any] = dict(self._computation_defaults)
-        if computation_defaults:
-            effective_comp_defaults.update(computation_defaults)
-
-        inherited_char_options: dict[str, Any] = dict(
-            self._char_options_stack[-1] if self._char_options_stack else {}
+        if isinstance(distr, _PreparedInputs) and state in distr._methods:
+            return distr._methods[state]
+        plan = self.explain_computation_path(
+            state,
+            distr,
+            options,
+            characteristic_options=characteristic_options,
+            computation_defaults=computation_defaults,
+            domain=domain,
+            variant_name=variant_name,
         )
-        if characteristic_options:
-            inherited_char_options.update(characteristic_options)
-        effective_char_options: Mapping[str, Any] = inherited_char_options
+        return self.prepare_plan(plan, distr)
 
-        self._push_guard(distr, state)
-        self._char_options_stack.append(dict(effective_char_options))
-        injected_keys: list[tuple[int, GenericCharacteristicName]] = []
+    def prepare_plan(self, plan: ComputationPlan, distr: Distribution) -> Method[Any, Any]:
+        cached = self._plans.get(id(plan))
+        if (
+            cached is None
+            or cached.plan is not plan
+            or cached.distribution_identity is not distr._computation_identity
+        ):
+            raise ValueError("Plan was not produced by this strategy for this snapshot.")
+        guard_key = (distr._computation_identity, plan.target)
+        stack = _preparing_stack.get()
+        if guard_key in stack:
+            raise _DependencyCycle(f"Cycle detected while preparing '{plan.target}'.")
+        token = _preparing_stack.set(stack + (guard_key,))
         try:
-            last_fitted: FittedComputationMethod[Any, Any] | None = None
-            for step_idx, edge in enumerate(cached_plan.edges):
+            if cached.loop_method is not None:
+                return self._prepare_entry(cached, distr)
+            inputs = {}
+            if cached.source_plan is not None:
+                inputs[plan.source] = self.prepare_plan(cached.source_plan, distr)
+            for extra in cached.extra_plans:
+                inputs[extra.target] = self.prepare_plan(extra, distr)
+            result = None
+            for edge, effective in zip(cached.edges, cached.edge_options, strict=True):
                 method = edge.method
-
-                char_resolved, comp_resolved = _resolve_step_options(
-                    edge,
-                    step_idx,
-                    options,
-                    effective_char_options,
-                    effective_comp_defaults,
-                )
-
-                all_resolved = {**char_resolved, **comp_resolved}
-                cache_key = (
-                    id(distr),
+                key = (
+                    distr._computation_identity,
                     id(edge),
-                    method.target,
-                    _freeze_options(all_resolved),
+                    plan.domain,
+                    _freeze_options(effective),
+                    tuple((s, _Identity(inputs[s])) for s in method.sources),
                 )
-                cached_fitted: FittedComputationMethod[Any, Any] | None = None
-                if self._enable_caching:
-                    cached_fitted = self._cache.get(cache_key)
-
-                if cached_fitted is not None:
-                    fitted = cached_fitted
-                else:
-                    fitted = method.prepare(distr, **all_resolved)
+                prepared = self._cache.get(key) if self._enable_caching else None
+                if prepared is None:
+                    facade = cast("Distribution", _PreparedInputs(distr, inputs))
+                    prepared = _PreparedMethod(method.prepare(facade, **effective))
                     if self._enable_caching and method.cacheable:
-                        self._cache[cache_key] = fitted
-
-                last_fitted = fitted
-
-                # Expose the fitted result as a loop plan for the intermediate
-                # target so that fitters on subsequent edges can retrieve it
-                # via distribution.query_method(method.target).
-                intermediate_key = (id(distr), method.target)
-                self._path_cache[intermediate_key] = _CachedPlan(
-                    plan=ComputationPlan(
-                        target=method.target,
-                        source=method.target,
-                        steps=(
-                            ComputationStep(
-                                target=method.target,
-                                sources=(method.target,),
-                                edge_kind="analytical_loop",
-                                method_name=method.target,
-                            ),
-                        ),
-                    ),
-                    loop_method=fitted,
-                    edges=(),
-                )
-                injected_keys.append(intermediate_key)
-
-            if last_fitted is None:
-                raise RuntimeError(f"Empty path when resolving '{state}'.")
-            return last_fitted
+                        self._cache[key] = prepared
+                inputs[method.target] = prepared.method
+                result = prepared.method
+            if result is None:
+                raise RuntimeError("Empty conversion plan.")
+            return result
         finally:
-            # Remove the temporary loop plans injected for intermediate targets.
-            # Placed in finally to ensure cleanup even if fitting raises.
-            for key in injected_keys:
-                self._path_cache.pop(key, None)
-            self._char_options_stack.pop()
-            self._pop_guard(distr, state)
+            _preparing_stack.reset(token)
+
+    def _prepare_entry(self, cached: _CachedPlan, distr: Distribution) -> Method[Any, Any]:
+        from pysatl_core.distributions.computations.computation import FittedComputationMethod
+        from pysatl_core.transformations.transformation_method import TransformationMethod
+
+        method = cached.loop_method
+        assert method is not None
+        if not isinstance(method, TransformationMethod):
+            return method
+        sources: dict[str, dict[str, Method[Any, Any]]] = {}
+        for dep in cached.dependencies:
+            selected = distr.computation_policy.prepare_parent(dep.parent, dep.public.plan)
+            sources.setdefault(dep.public.role, {})[dep.public.characteristic] = selected
+        identity = tuple((r, c, _Identity(m)) for r, cs in sources.items() for c, m in cs.items())
+        key = (
+            distr._computation_identity,
+            id(method.spec),
+            cached.plan.domain,
+            _freeze_options(cached.effective_options),
+            identity,
+        )
+        reuse_binding = self._enable_caching or method.spec.mode == "evaluate"
+        prepared = self._entry_cache.get(key) if reuse_binding else None
+        if prepared is not None:
+            return prepared.method
+        # No factory has been called before this point; every dependency has a plan.
+        factory_result = method.spec.factory(distr.operation_state, sources)
+        if method.spec.mode == "fit":
+            if isinstance(factory_result, FitterMethod):
+                fitted = factory_result.prepare(
+                    distr, domain=cached.plan.domain, **cached.effective_options
+                )
+            else:
+                raise TypeError("A fit factory must return FitterMethod.")
+            func = fitted.func
+            coverage = cached.plan.domain
+
+            def checked(*args: Any, **options: Any) -> Any:
+                if args and coverage is not None:
+                    data = np.asarray(args[0], dtype=float)
+                    if np.any(~np.isfinite(data) | (data < coverage[0]) | (data > coverage[1])):
+                        raise ValueError(f"Argument lies outside prepared domain {coverage}.")
+                return func(*args, **options)
+
+            result: Method[Any, Any] = FittedComputationMethod(method.target, (), checked)
+        elif isinstance(factory_result, EvaluatorMethod):
+            result = factory_result.prepare(distr, **cached.effective_options)
+        else:
+            if isinstance(factory_result, FitterMethod):
+                raise TypeError("An evaluate factory cannot return FitterMethod.")
+
+            evaluator = factory_result
+
+            def evaluate(*args: Any, **options: Any) -> Any:
+                return evaluator(*args, **(cached.effective_options | options))
+
+            result = FittedComputationMethod(method.target, (), evaluate)
+        if reuse_binding:
+            self._entry_cache[key] = _PreparedMethod(result)
+        return result
+
+
+@dataclass(frozen=True)
+class _Identity:
+    """Retain identity-bearing inputs so garbage collection cannot reuse their ids."""
+
+    value: Any
+
+    def __hash__(self) -> int:
+        return id(self.value)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Identity) and self.value is other.value
 
 
 class SamplingStrategy(Protocol):

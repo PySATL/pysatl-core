@@ -1,165 +1,119 @@
-"""
-Transformation computation primitives.
-
-This module defines analytical computations produced by distribution
-transformations. A transformation method remains compatible with AnalyticalComputation
-so that transformed distributions continue to participate in the
-existing characteristic graph and computation strategy.
-"""
+"""Deferred entry adapters and structural specification validation."""
 
 from __future__ import annotations
 
-__author__ = "Leonid Elkin"
-__copyright__ = "Copyright (c) 2025 PySATL project"
-__license__ = "SPDX-License-Identifier: MIT"
-
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from types import MappingProxyType
+from typing import Any
+from weakref import ref
 
 from pysatl_core.distributions.computations.computation import AnalyticalComputation
-from pysatl_core.types import (
-    GenericCharacteristicName,
-    ParentRole,
-    ResolvedSourceMethods,
-    SourceRequirements,
-    TransformationEvaluator,
-    TransformationName,
-)
+from pysatl_core.distributions.registry import characteristic_registry
+from pysatl_core.types import TransformationMethodSpec, TransformationMethodSpecsMap
 
-if TYPE_CHECKING:
-    from pysatl_core.distributions.distribution import Distribution
+
+def structurally_reachable(base: Any, target: str) -> bool:
+    """Check graph reachability without consulting or preparing a strategy."""
+    if target in base.entry_computations:
+        return True
+    registry = characteristic_registry()
+    if target not in registry.declared_characteristics:
+        return False
+    view = registry.view(base)
+    reachable = set(base.entry_computations)
+    while True:
+        additions = set()
+        for source in reachable:
+            for destination in view.successors(source):
+                for edge in view.variants(source, destination).values():
+                    sources = getattr(edge.method, "sources", (source,))
+                    if all(s in reachable for s in sources):
+                        additions.add(destination)
+        expanded = reachable | additions
+        if expanded == reachable:
+            return target in reachable
+        reachable = expanded
+
+
+def normalize_specs(
+    methods: TransformationMethodSpecsMap, state: Any, bases: Mapping[str, Any]
+) -> Mapping[str, Mapping[str, TransformationMethodSpec[Any, Any]]]:
+    """Freeze available variants; requirements/factory pairs mean evaluate."""
+    normalized = {}
+    for target, variants in methods.items():
+        if not variants:
+            raise ValueError(f"Characteristic '{target}' must provide at least one variant.")
+        available = {}
+        for name, raw in variants.items():
+            spec = (
+                raw if isinstance(raw, TransformationMethodSpec) else TransformationMethodSpec(*raw)
+            )
+            if spec.target is not None and spec.target != target:
+                raise ValueError("Specification target does not match its mapping key.")
+            if spec.variant_name is not None and spec.variant_name != name:
+                raise ValueError("Specification variant name does not match its mapping key.")
+            required = (
+                spec.source_requirements(state)
+                if callable(spec.source_requirements)
+                else spec.source_requirements
+            )
+            unknown = set(required) - set(bases)
+            if unknown:
+                raise ValueError(f"Unknown parent roles: {sorted(unknown)}")
+            if not all(
+                structurally_reachable(bases[role], characteristic)
+                for role, characteristics in required.items()
+                for characteristic in characteristics
+            ):
+                continue
+            available[name] = replace(
+                spec,
+                target=target,
+                variant_name=name,
+                source_requirements=MappingProxyType(
+                    {role: tuple(chars) for role, chars in required.items()}
+                ),
+            )
+        if available:
+            normalized[target] = MappingProxyType(available)
+    return MappingProxyType(normalized)
 
 
 class TransformationMethod[In, Out](AnalyticalComputation[In, Out]):
-    """
-    Analytical computation originating from a transformation.
+    """Named entry adapter; construction does not resolve parents or call a factory."""
 
-    Parameters
-    ----------
-    target : GenericCharacteristicName
-        Name of the target characteristic produced by the transformation.
-    transformation : TransformationName
-        Logical name of the transformation that created this computation.
-    bases : Mapping[ParentRole, Distribution]
-        Parent distributions grouped by role.
-    source_requirements : SourceRequirements
-        Required parent characteristics used to build the computation.
-    evaluator : TransformationEvaluator[In, Out]
-        Factory producing a transformed computation callable.
-    owner : object
-        Transformation object passed to ``evaluator``.
-    """
+    __slots__ = ("spec", "transformation", "source_requirements")
 
-    __slots__ = (
-        "transformation",
-        "source_requirements",
-        "_is_analytical",
-    )
-
-    transformation: TransformationName
-    source_requirements: SourceRequirements
-    _is_analytical: bool
-
-    @staticmethod
-    def _source_status(
-        base: Distribution,
-        characteristic: GenericCharacteristicName,
-    ) -> tuple[bool, bool]:
-        """
-        Resolve presence and analytical status for a parent characteristic.
-
-        Parameters
-        ----------
-        base : Distribution
-            Parent distribution.
-        characteristic : GenericCharacteristicName
-            Required characteristic name.
-
-        Returns
-        -------
-        tuple[bool, bool]
-            ``(is_present, is_analytical)`` for the first loop variant of
-            the characteristic.
-        """
-        methods = base.analytical_computations.get(characteristic)
-        if methods is None:
-            return False, False
-
-        first_label = next(iter(methods))
-        return True, base.loop_is_analytical(characteristic, first_label)
+    spec: TransformationMethodSpec[In, Out]
+    transformation: Any
+    source_requirements: Any
 
     def __init__(
-        self,
-        *,
-        target: GenericCharacteristicName,
-        transformation: TransformationName,
-        bases: Mapping[ParentRole, Distribution],
-        source_requirements: SourceRequirements,
-        evaluator: TransformationEvaluator[In, Out],
-        owner: object,
+        self, *, spec: TransformationMethodSpec[In, Out], owner: Any, transformation: Any = None
     ) -> None:
-        """
-        Build a transformation method with source-semantics metadata.
+        owner_ref = ref(owner)
 
-        Parameters
-        ----------
-        target : GenericCharacteristicName
-            Target characteristic produced by the method.
-        transformation : TransformationName
-            Logical transformation name.
-        bases : Mapping[ParentRole, Distribution]
-            Parent distributions grouped by role.
-        source_requirements : SourceRequirements
-            Required parent characteristics.
-        evaluator : TransformationEvaluator[In, Out]
-            Factory producing the bound transformed computation from resolved
-            parent methods.
-        owner : object
-            Transformation object passed to ``evaluator``.
-
-        Raises
-        ------
-        ValueError
-            If none of required source characteristics is present in parent
-            analytical computations.
-        """
-        normalized_requirements: SourceRequirements = {
-            role: tuple(characteristics) for role, characteristics in source_requirements.items()
-        }
-        has_any_present_source = False
-        is_analytical = True
-
-        for role, characteristics in normalized_requirements.items():
-            base = bases[role]
-            for characteristic in characteristics:
-                is_present, source_is_analytical = self._source_status(base, characteristic)
-                has_any_present_source = has_any_present_source or is_present
-                is_analytical = is_analytical and is_present and source_is_analytical
-
-        if not has_any_present_source:
-            raise ValueError(
-                "Transformation method requires at least one present source characteristic."
-            )
-
-        resolved: ResolvedSourceMethods = {
-            role: {
-                characteristic: bases[role].query_method(characteristic)
-                for characteristic in characteristics
+        def deferred(*args: Any, **options: Any) -> Any:
+            distribution = owner_ref()
+            if distribution is None:
+                raise RuntimeError("The entry adapter's distribution has been released.")
+            domain = options.pop("domain", None)
+            request = {
+                key: options.pop(key)
+                for key in ("options", "characteristic_options", "computation_defaults")
+                if key in options
             }
-            for role, characteristics in normalized_requirements.items()
-        }
-        object.__setattr__(self, "target", target)
-        object.__setattr__(self, "func", evaluator(owner, resolved))
+            method = distribution.query_method(
+                spec.target, domain=domain, variant_name=spec.variant_name, **request
+            )
+            return method(*args, **options)
+
+        object.__setattr__(self, "target", spec.target)
+        object.__setattr__(self, "func", deferred)
+        object.__setattr__(self, "spec", spec)
         object.__setattr__(self, "transformation", transformation)
-        object.__setattr__(self, "source_requirements", normalized_requirements)
-        object.__setattr__(self, "_is_analytical", is_analytical)
-
-    @property
-    def is_analytical(self) -> bool:
-        """Return whether all required source loops are analytical."""
-        return self._is_analytical
+        object.__setattr__(self, "source_requirements", spec.source_requirements)
 
 
-__all__ = [
-    "TransformationMethod",
-]
+__all__ = ["TransformationMethod"]

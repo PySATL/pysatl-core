@@ -39,13 +39,10 @@ class EdgeMeta(ABC):
     constraint : GraphPrimitiveConstraint
         Constraint determining when this edge is applicable to a distribution.
         Defaults to a pass-through constraint that always allows.
-    is_analytical : bool
-        Whether this edge represents an analytical computation.
     """
 
     method: EdgeMethod
     constraint: GraphPrimitiveConstraint = field(default_factory=GraphPrimitiveConstraint)
-    is_analytical: bool = field(default=False)
 
     @abstractmethod
     def edge_kind(self) -> str:
@@ -72,40 +69,19 @@ class ComputationEdgeMeta(EdgeMeta):
 
     method: ComputationMethodUnion
     options_descriptor: EdgeOptionsDescriptor = field(default_factory=EdgeOptionsDescriptor)
-    is_analytical: bool = field(default=False)
 
     def edge_kind(self) -> str:
         return "computation"
 
 
 @dataclass(frozen=True, slots=True)
-class AnalyticalLoopEdgeMeta(EdgeMeta):
-    """
-    Edge metadata for self-loop analytical computations from a distribution.
-    """
+class EntryLoopEdgeMeta(EdgeMeta):
+    """One labeled entry computation supplied by a distribution."""
 
     method: AnalyticalComputation[Any, Any]
-    is_analytical: bool = field(default=True)
 
     def edge_kind(self) -> str:
-        return "analytical_loop"
-
-
-@dataclass(frozen=True, slots=True)
-class TransformationLoopEdgeMeta(EdgeMeta):
-    """
-    Edge metadata for transformation-provided self-loops.
-
-    Such loops are attached from ``analytical_computations`` as regular
-    stopping points for the strategy, but they are not considered fully
-    analytical by the graph semantics.
-    """
-
-    method: AnalyticalComputation[Any, Any]
-    is_analytical: bool = field(default=False)
-
-    def edge_kind(self) -> str:
-        return "transformation_loop"
+        return "entry_loop"
 
 
 class GraphInvariantError(RuntimeError):

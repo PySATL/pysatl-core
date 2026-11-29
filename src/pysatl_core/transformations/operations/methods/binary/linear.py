@@ -30,7 +30,7 @@ from pysatl_core.transformations.operations.methods.binary.base import (
     _requirements_both,
 )
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL,
     BinaryOperationName,
     CharacteristicName,
     ComplexArray,
@@ -43,16 +43,14 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
-    from pysatl_core.transformations.operations.distributions.binary.linear import (
-        LinearBinaryDistribution,
-    )
+    from pysatl_core.transformations.operation_state import OperationState
 
 _LEFT_ROLE: ParentRole = "left"
 _RIGHT_ROLE: ParentRole = "right"
 
 
 def _make_mean(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed mean."""
@@ -69,7 +67,7 @@ def _make_mean(
 
 
 def _make_var(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed variance."""
@@ -86,7 +84,7 @@ def _make_var(
 
 
 def _make_skew(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed skewness."""
@@ -114,7 +112,7 @@ def _make_skew(
 
 
 def _make_kurt(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build transformed raw or excess kurtosis."""
@@ -143,7 +141,7 @@ def _make_kurt(
 
 
 def _make_cf(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, ComplexArray]:
     """Build transformed characteristic function."""
@@ -163,7 +161,7 @@ def _make_cf(
 
 
 def _make_continuous_pdf(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous PDF."""
@@ -195,7 +193,7 @@ def _make_continuous_pdf(
 
 
 def _make_continuous_cdf(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous CDF."""
@@ -229,7 +227,7 @@ def _make_continuous_cdf(
 
 
 def _make_continuous_ppf_for_linear(
-    distribution: LinearBinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build transformed continuous PPF for linear binary operations."""
@@ -242,25 +240,25 @@ def _make_continuous_ppf_for_linear(
 
 DEFAULT_BINARY_LINEAR_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.CF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.CF),
             _make_cf,
         )
     },
     CharacteristicName.MEAN: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.MEAN),
             _make_mean,
         )
     },
     CharacteristicName.VAR: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.VAR),
             _make_var,
         )
     },
     CharacteristicName.SKEW: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(
                 CharacteristicName.VAR,
                 CharacteristicName.SKEW,
@@ -269,7 +267,7 @@ DEFAULT_BINARY_LINEAR_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsMa
         )
     },
     CharacteristicName.KURT: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(
                 CharacteristicName.VAR,
                 CharacteristicName.KURT,
@@ -281,7 +279,7 @@ DEFAULT_BINARY_LINEAR_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsMa
 
 DEFAULT_BINARY_LINEAR_CONTINUOUS_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.CDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             {
                 _LEFT_ROLE: (CharacteristicName.CDF,),
                 _RIGHT_ROLE: (CharacteristicName.PDF,),
@@ -290,13 +288,13 @@ DEFAULT_BINARY_LINEAR_CONTINUOUS_TRANSFORMATION_METHODS: TransformationMethodSpe
         )
     },
     CharacteristicName.PDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.PDF),
             _make_continuous_pdf,
         )
     },
     CharacteristicName.PPF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             {
                 _LEFT_ROLE: (CharacteristicName.CDF,),
                 _RIGHT_ROLE: (CharacteristicName.PDF,),
@@ -308,19 +306,19 @@ DEFAULT_BINARY_LINEAR_CONTINUOUS_TRANSFORMATION_METHODS: TransformationMethodSpe
 
 DEFAULT_BINARY_LINEAR_DISCRETE_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.PMF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.PMF),
             _make_discrete_pmf,
         )
     },
     CharacteristicName.CDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.PMF),
             _make_discrete_cdf,
         )
     },
     CharacteristicName.PPF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_both(CharacteristicName.PMF),
             _make_discrete_ppf,
         )
