@@ -183,10 +183,9 @@ class TestDistributionInitialization:
                 DEFAULT_ANALYTICAL_LABEL
             ]
 
-    def test_loop_status_rejects_unknown_characteristic_or_label(self) -> None:
+    def test_entry_mapping_rejects_unknown_keys(self) -> None:
         distr = DistributionTestBase().make_uniform_ppf_distribution()
-
         with pytest.raises(KeyError):
-            distr.loop_is_analytical(CharacteristicName.CDF, DEFAULT_ANALYTICAL_LABEL)
+            _ = distr.entry_computations[CharacteristicName.CDF]
         with pytest.raises(KeyError):
-            distr.loop_is_analytical(CharacteristicName.PPF, "unknown")
+            _ = distr.entry_computations[CharacteristicName.PPF]["unknown"]

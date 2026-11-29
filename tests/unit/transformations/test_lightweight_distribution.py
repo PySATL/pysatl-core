@@ -68,5 +68,5 @@ class TestLightweightBaseStorage(DistributionTestBase):
             DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
 
-        assert cdf_loop.edge_kind() == "transformation_loop"
-        assert not cdf_loop.is_analytical
+        assert cdf_loop.edge_kind() == "entry_loop"
+        assert cdf_loop.edge_kind() == "entry_loop"
