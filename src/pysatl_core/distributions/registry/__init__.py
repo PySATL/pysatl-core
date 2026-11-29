@@ -25,11 +25,10 @@ from .graph import (
 )
 from .graph_primitives import (
     DEFAULT_COMPUTATION_KEY,
-    AnalyticalLoopEdgeMeta,
     ComputationEdgeMeta,
     EdgeMeta,
+    EntryLoopEdgeMeta,
     GraphInvariantError,
-    TransformationLoopEdgeMeta,
 )
 
 __all__ = [
@@ -37,8 +36,7 @@ __all__ = [
     "DEFAULT_COMPUTATION_KEY",
     "EdgeMeta",
     "ComputationEdgeMeta",
-    "AnalyticalLoopEdgeMeta",
-    "TransformationLoopEdgeMeta",
+    "EntryLoopEdgeMeta",
     "GraphInvariantError",
     # Constraint types
     "Constraint",

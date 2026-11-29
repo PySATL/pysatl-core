@@ -56,8 +56,8 @@ class ComputationStep:
     sources : tuple[GenericCharacteristicName, ...]
         Characteristics consumed by this step.
     edge_kind : str
-        Underlying edge kind: ``"analytical_loop"``,
-        ``"transformation_loop"`` or ``"computation"``.
+        Underlying edge kind: ``"entry_loop"``,
+        ``"entry_loop"`` or ``"computation"``.
     method_name : str
         Human-readable identifier of the underlying method (descriptor
         ``name`` when available, otherwise ``target``).
@@ -594,11 +594,7 @@ class DefaultComputationStrategy:
                 step = ComputationStep(
                     target=state,
                     sources=(state,),
-                    edge_kind=(
-                        "analytical_loop"
-                        if distr.loop_is_analytical(state, label)
-                        else "transformation_loop"
-                    ),
+                    edge_kind="entry_loop",
                     method_name=getattr(method, "target", state),
                     options_descriptor=EdgeOptionsDescriptor(),
                 )
@@ -794,7 +790,7 @@ class DefaultComputationStrategy:
                             ComputationStep(
                                 target=method.target,
                                 sources=(method.target,),
-                                edge_kind="analytical_loop",
+                                edge_kind="entry_loop",
                                 method_name=method.target,
                             ),
                         ),

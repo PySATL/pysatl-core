@@ -29,11 +29,10 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from pysatl_core.distributions.registry.constraint import GraphPrimitiveConstraint
 from pysatl_core.distributions.registry.graph_primitives import (
     DEFAULT_COMPUTATION_KEY,
-    AnalyticalLoopEdgeMeta,
     ComputationEdgeMeta,
     EdgeMeta,
+    EntryLoopEdgeMeta,
     GraphInvariantError,
-    TransformationLoopEdgeMeta,
 )
 
 if TYPE_CHECKING:
@@ -318,15 +317,6 @@ class CharacteristicRegistry:
         return definitive
 
     @staticmethod
-    def _loop_is_analytical(
-        distr: Distribution,
-        characteristic_name: GenericCharacteristicName,
-        label_name: LabelName,
-    ) -> bool:
-        """Resolve loop analytical flag for a distribution-provided method."""
-        return distr.loop_is_analytical(characteristic_name, label_name)
-
-    @staticmethod
     def _attach_entry_loops(
         adj: dict[
             GenericCharacteristicName,
@@ -342,8 +332,7 @@ class CharacteristicRegistry:
         -----
         Loops are only added for characteristics present in this view.
         Each labeled computation in ``entry_computations`` becomes one
-        loop edge ``char -> char``. The loop class is selected via
-        ``distr.loop_is_analytical(...)``.
+        entry loop edge ``char -> char``.
         """
         for characteristic_name, labeled_methods in distr.entry_computations.items():
             if characteristic_name not in present_nodes:
@@ -353,15 +342,7 @@ class CharacteristicRegistry:
                 characteristic_name, {}
             )
             for label_name, analytical_method in labeled_methods.items():
-                loop_variants[label_name] = (
-                    AnalyticalLoopEdgeMeta(method=analytical_method)
-                    if CharacteristicRegistry._loop_is_analytical(
-                        distr,
-                        characteristic_name,
-                        label_name,
-                    )
-                    else TransformationLoopEdgeMeta(method=analytical_method)
-                )
+                loop_variants[label_name] = EntryLoopEdgeMeta(method=analytical_method)
 
     def view(self, distr: Distribution) -> RegistryView:
         """
@@ -564,24 +545,6 @@ class RegistryView:
         """
         return self._adj.get(src, {}).get(dst, {})
 
-    def analytical_variants(self, state: GenericCharacteristicName) -> Mapping[LabelName, EdgeMeta]:
-        """
-        Get analytical self-loop variants for a characteristic.
-
-        Parameters
-        ----------
-        state : str
-            Characteristic name.
-
-        Returns
-        -------
-        Mapping[LabelName, EdgeMeta]
-            Label → analytical loop metadata for ``state -> state``.
-        """
-        return {
-            label: edge for label, edge in self.variants(state, state).items() if edge.is_analytical
-        }
-
     def find_path(
         self,
         src: GenericCharacteristicName,
@@ -608,8 +571,7 @@ class RegistryView:
             (``edge.options_descriptor``) used by the strategy to route
             options.
 
-            Self-loop edges (``AnalyticalLoopEdgeMeta`` /
-            ``TransformationLoopEdgeMeta``) never appear in the returned
+            Self-loop edges (``EntryLoopEdgeMeta``) never appear in the returned
             path: they live only on ``char -> char`` slots and are excluded
             by BFS, which starts with ``src`` already visited.
 

@@ -56,11 +56,6 @@ class LightweightDistribution(Distribution):
         Computation strategy attached to the snapshot.
     bases : Mapping[ParentRole, LightweightDistribution] | None, optional
         Lightweight base snapshots for chained transformations.
-    loop_analytical_flags : Mapping[
-        GenericCharacteristicName,
-        Mapping[LabelName, bool],
-    ] | None, optional
-        Optional analytical flags for loop variants.
     """
 
     def __init__(
@@ -75,14 +70,7 @@ class LightweightDistribution(Distribution):
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
         bases: Mapping[ParentRole, LightweightDistribution] | None = None,
-        loop_analytical_flags: (
-            Mapping[GenericCharacteristicName, Mapping[LabelName, bool]] | None
-        ) = None,
     ) -> None:
-        self._loop_analytical_flags = {
-            characteristic_name: dict(flags_by_label)
-            for characteristic_name, flags_by_label in (loop_analytical_flags or {}).items()
-        }
         super().__init__(
             distribution_type=distribution_type,
             entry_computations=entry_computations,
@@ -138,24 +126,10 @@ class LightweightDistribution(Distribution):
             sampling_strategy=distribution.sampling_strategy,
             computation_strategy=distribution.computation_strategy,
             bases={},
-            loop_analytical_flags=cls._collect_loop_flags(distribution),
         )
         memo[distribution_id] = snapshot
         snapshot._bases = cls._collect_bases(distribution, memo)
         return snapshot
-
-    @staticmethod
-    def _collect_loop_flags(
-        distribution: Distribution,
-    ) -> dict[GenericCharacteristicName, dict[LabelName, bool]]:
-        """Collect loop analytical flags from the source distribution."""
-        return {
-            characteristic_name: {
-                label_name: distribution.loop_is_analytical(characteristic_name, label_name)
-                for label_name in labeled_methods
-            }
-            for characteristic_name, labeled_methods in distribution.entry_computations.items()
-        }
 
     @classmethod
     def _collect_bases(
@@ -181,16 +155,6 @@ class LightweightDistribution(Distribution):
         """Get lightweight base snapshots grouped by role."""
         return self._bases
 
-    def loop_is_analytical(
-        self,
-        characteristic_name: GenericCharacteristicName,
-        label_name: LabelName,
-    ) -> bool:
-        """Return preserved loop analytical flag for the snapshot."""
-        if label_name not in self.entry_computations[characteristic_name]:
-            raise KeyError(label_name)
-        return self._loop_analytical_flags.get(characteristic_name, {}).get(label_name, True)
-
     def _clone_with_strategies(
         self,
         *,
@@ -205,7 +169,6 @@ class LightweightDistribution(Distribution):
             sampling_strategy=self._new_sampling_strategy(sampling_strategy),
             computation_strategy=self._new_computation_strategy(computation_strategy),
             bases=self._bases,
-            loop_analytical_flags=self._loop_analytical_flags,
         )
 
 
