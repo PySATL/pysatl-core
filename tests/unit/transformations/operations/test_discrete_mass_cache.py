@@ -48,7 +48,7 @@ class _CountingPMF:
 def _parent(method: _CountingPMF) -> StandaloneEuclideanUnivariateDistribution:
     return StandaloneEuclideanUnivariateDistribution(
         kind=Kind.DISCRETE,
-        analytical_computations={
+        entry_computations={
             CharacteristicName.PMF: AnalyticalComputation[NumericArray, NumericArray](
                 target=CharacteristicName.PMF,
                 func=cast(ComputationFunc[NumericArray, NumericArray], method),
