@@ -25,6 +25,7 @@ from pysatl_core.types import (
 
 if TYPE_CHECKING:
     from pysatl_core.distributions.distribution import Distribution
+    from pysatl_core.distributions.policies import ComputationPolicy
     from pysatl_core.distributions.strategies import (
         ComputationStrategy,
         SamplingStrategy,
@@ -44,6 +45,7 @@ class MultiplicationBinaryDistribution(BinaryDistribution):
         methods: TransformationMethodSpecsMap | None = None,
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
         self._transformation_methods = self._resolve_transformation_methods(
             methods=methods,
@@ -58,6 +60,7 @@ class MultiplicationBinaryDistribution(BinaryDistribution):
             methods=self._transformation_methods,
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
+            computation_policy=computation_policy,
         )
 
     def _clone_with_strategies(
@@ -73,6 +76,7 @@ class MultiplicationBinaryDistribution(BinaryDistribution):
             methods=self.transformation_methods,
             sampling_strategy=self._new_sampling_strategy(sampling_strategy),
             computation_strategy=self._new_computation_strategy(computation_strategy),
+            computation_policy=self.computation_policy,
         )
 
     def _operation_value(

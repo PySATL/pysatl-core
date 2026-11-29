@@ -16,6 +16,7 @@ __license__ = "SPDX-License-Identifier: MIT"
 
 from abc import abstractmethod
 from collections.abc import Callable, Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from pysatl_core.distributions.computations.computation import AnalyticalComputation
@@ -31,12 +32,14 @@ from pysatl_core.types import (
     DistributionType,
     GenericCharacteristicName,
     LabelName,
+    NormalizedTransformationMethodSpecsMap,
     ParentRole,
     TransformationMethodSpecsMap,
     TransformationName,
 )
 
 if TYPE_CHECKING:
+    from pysatl_core.distributions.policies import ComputationPolicy
     from pysatl_core.distributions.support import Support
     from pysatl_core.transformations.approximations.approximation import (
         CharacteristicApproximationMethod,
@@ -88,6 +91,7 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         support: Support | None = None,
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
         super().__init__(
             distribution_type=distribution_type,
@@ -95,10 +99,15 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
             support=support,
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
+            computation_policy=computation_policy,
         )
-        self._bases = {
-            role: LightweightDistribution.from_distribution(base) for role, base in bases.items()
-        }
+        self._bases = MappingProxyType(
+            {role: LightweightDistribution.from_distribution(base) for role, base in bases.items()}
+        )
+        if not hasattr(self, "_method_specs"):
+            self._method_specs: NormalizedTransformationMethodSpecsMap = MappingProxyType({})
+        if not hasattr(self, "_operation_state"):
+            self._operation_state: Any = None
         self._transformation_name = transformation_name
 
     @property
@@ -125,50 +134,36 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         """Resolve transformation methods from user input or defaults."""
         return default_methods if methods is None else methods
 
+    @property
+    def method_specs(self) -> NormalizedTransformationMethodSpecsMap:
+        """Normalized immutable specifications for this distribution's variants."""
+        return self._method_specs
+
+    @property
+    def operation_state(self) -> Any:
+        """Explicit parameters passed intact to a selected factory."""
+        return self._operation_state
+
     def _build_transformation_entry_computations(
         self,
         *,
         transformation_name: TransformationName,
-        bases: Mapping[ParentRole, LightweightDistribution],
+        bases: Mapping[ParentRole, Distribution],
         methods: TransformationMethodSpecsMap,
         source_validator: Callable[[ParentRole, GenericCharacteristicName], bool] | None = None,
     ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]]:
-        """
-        Build entry computations from transformation method specifications.
-        """
-        computations: dict[
-            GenericCharacteristicName, dict[LabelName, TransformationMethod[Any, Any]]
-        ] = {}
+        from pysatl_core.transformations.transformation_method import normalize_specs
 
-        for target, labeled_specs in methods.items():
-            for label, (source_requirements_resolver, evaluator) in labeled_specs.items():
-                source_requirements = (
-                    source_requirements_resolver(self)
-                    if callable(source_requirements_resolver)
-                    else source_requirements_resolver
+        self._method_specs = normalize_specs(methods, self.operation_state, bases)
+        return {
+            target: {
+                name: TransformationMethod(
+                    spec=spec, owner=self, transformation=transformation_name
                 )
-                if source_validator is not None and any(
-                    not source_validator(role, characteristic)
-                    for role, characteristics in source_requirements.items()
-                    for characteristic in characteristics
-                ):
-                    continue
-
-                try:
-                    method = TransformationMethod(
-                        target=target,
-                        transformation=transformation_name,
-                        bases=bases,
-                        source_requirements=source_requirements,
-                        evaluator=evaluator,
-                        owner=self,
-                    )
-                except ValueError:
-                    continue
-
-                computations.setdefault(target, {})[label] = method
-
-        return computations
+                for name, spec in variants.items()
+            }
+            for target, variants in self._method_specs.items()
+        }
 
     def approximate(
         self,
@@ -271,6 +266,7 @@ class ApproximatedDistribution(DerivedDistribution):
         support: Support | None = None,
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
         super().__init__(
             distribution_type=distribution_type,
@@ -280,6 +276,7 @@ class ApproximatedDistribution(DerivedDistribution):
             support=support,
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
+            computation_policy=computation_policy,
         )
 
     @property
@@ -300,6 +297,7 @@ class ApproximatedDistribution(DerivedDistribution):
             support=self.support,
             sampling_strategy=self._new_sampling_strategy(sampling_strategy),
             computation_strategy=self._new_computation_strategy(computation_strategy),
+            computation_policy=self.computation_policy,
         )
 
 
