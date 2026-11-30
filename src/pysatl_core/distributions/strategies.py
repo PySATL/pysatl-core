@@ -1037,7 +1037,10 @@ class DefaultComputationStrategy:
         try:
             last_fitted: FittedComputationMethod[Any, Any] | None = None
             prepared_inputs: dict[GenericCharacteristicName, object] = {}
+            selected_sources: dict[str, tuple[ComputationPlan, Method[Any, Any]]] = {}
             from pysatl_core.distributions._entry_computations import MethodIdentity, bounded_input
+            from pysatl_core.distributions._evaluator_inputs import bind_evaluator_inputs
+            from pysatl_core.distributions.computations.computation import EvaluatorMethod
 
             for source in cached_plan.source_plans:
                 source_method = self.prepare_plan(source, distr)
@@ -1047,8 +1050,10 @@ class DefaultComputationStrategy:
                 )
                 source_key = (id(distr), source.target)
                 previous_plans.setdefault(source_key, self._path_cache.get(source_key))
+                bound_source = bounded_input(distr, source_method)
+                selected_sources[source.target] = (source, bound_source)
                 self._path_cache[source_key] = self._inject_method(
-                    distr, bounded_input(distr, source_method), source.domain
+                    distr, bound_source, source.domain
                 )
                 injected_keys.append(source_key)
             for step_idx, edge in enumerate(cached_plan.edges):
@@ -1076,7 +1081,12 @@ class DefaultComputationStrategy:
                 )
                 prepared = self._cache.get(cache_key) if self._enable_caching else None
                 if prepared is None:
-                    prepared = _PreparedMethod(method.prepare(distr, **all_resolved))
+                    owner = distr
+                    if isinstance(method, EvaluatorMethod):
+                        owner = bind_evaluator_inputs(
+                            distr, {source: selected_sources[source] for source in method.sources}
+                        )
+                    prepared = _PreparedMethod(method.prepare(owner, **all_resolved))
                     if self._enable_caching and method.cacheable:
                         self._cache[cache_key] = prepared
 
@@ -1109,6 +1119,7 @@ class DefaultComputationStrategy:
                     loop_method=fitted,
                     edges=(),
                 )
+                selected_sources[method.target] = (self._path_cache[intermediate_key].plan, fitted)
                 injected_keys.append(intermediate_key)
 
             if last_fitted is None:

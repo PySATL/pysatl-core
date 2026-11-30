@@ -58,13 +58,7 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         Parent distributions participating in the transformation.
         Internally, they are stored as lightweight snapshots to avoid
         retaining full parent distribution objects.
-    entry_computations : Mapping[
-        GenericCharacteristicName,
-        (
-            AnalyticalComputation[Any, Any]
-            | Mapping[LabelName, AnalyticalComputation[Any, Any]]
-        ),
-    ]
+    entry_computations : Mapping
         Derived characteristic methods exposed by the transformation.
         Presence means a transformation method can start computation for
         this characteristic. The complete chain may be numerical.
@@ -237,16 +231,9 @@ class ApproximatedDistribution(DerivedDistribution):
     ----------
     distribution_type : DistributionType
         Type descriptor of the approximated distribution.
-    entry_computations : Mapping[
-        GenericCharacteristicName,
-        (
-            AnalyticalComputation[Any, Any]
-            | Mapping[LabelName, AnalyticalComputation[Any, Any]]
-        ),
-    ]
+    entry_computations : Mapping
         Materialized methods produced by the approximator.
-        They are exposed in ``entry_computations`` for strategy
-        resolution, but are never treated as fully analytical.
+        They are ready entry computations, independent of the source tree.
     support : Support | None, optional
         Support of the approximated distribution.
     sampling_strategy : SamplingStrategy | None, optional

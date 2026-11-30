@@ -44,13 +44,7 @@ class LightweightDistribution(Distribution):
     ----------
     distribution_type : DistributionType
         Type descriptor of the distribution.
-    entry_computations : Mapping[
-        GenericCharacteristicName,
-        (
-            AnalyticalComputation[Any, Any]
-            | Mapping[LabelName, AnalyticalComputation[Any, Any]]
-        ),
-    ]
+    entry_computations : Mapping
         Labeled characteristic methods exposed by the snapshot.
     support : Support | None, optional
         Support metadata copied from the source distribution.
