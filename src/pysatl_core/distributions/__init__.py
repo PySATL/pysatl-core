@@ -20,6 +20,7 @@ from .computations.computation import (
     FitterMethod,
 )
 from .distribution import Distribution
+from .global_strategy import GlobalComputationStrategy
 from .policies import ComputationPolicy
 from .registry import *
 from .registry import __all__ as _registry_all
@@ -44,6 +45,7 @@ __all__ = [
     # strategies
     "ComputationStrategy",
     "DefaultComputationStrategy",
+    "GlobalComputationStrategy",
     "SamplingStrategy",
     # registry
     *_registry_all,

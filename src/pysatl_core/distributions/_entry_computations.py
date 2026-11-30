@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from math import isfinite, isnan
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from pysatl_core.distributions.computations.options import StepOptions
     from pysatl_core.distributions.distribution import Distribution
     from pysatl_core.distributions.registry.graph_primitives import ComputationEdgeMeta
-    from pysatl_core.distributions.strategies import ParentComputationPlan
+    from pysatl_core.distributions.strategies import ComputationPlan, ParentComputationPlan
 
 
 _planning: ContextVar[tuple[tuple[object, str], ...]] = ContextVar("entry_planning", default=())
@@ -77,6 +77,12 @@ class EntryPlan:
     parents: tuple[tuple[Distribution, ParentComputationPlan], ...] = ()
 
 
+class _ParentPlanner(Protocol):
+    def __call__(
+        self, distr: Distribution, parent: Distribution, state: str, **request: Any
+    ) -> ComputationPlan: ...
+
+
 def plan_entry(
     distribution: Distribution,
     method: Method[Any, Any],
@@ -84,6 +90,8 @@ def plan_entry(
     options: StepOptions | None,
     characteristic_options: Mapping[str, Any],
     computation_defaults: Mapping[str, Any],
+    *,
+    parent_planner: _ParentPlanner,
 ) -> EntryPlan:
     from pysatl_core.distributions.strategies import ParentComputationPlan, _resolve_option_group
     from pysatl_core.transformations.transformation_method import TransformationMethod
@@ -131,9 +139,7 @@ def plan_entry(
                         distribution.operation_state, domain, role, characteristic, effective
                     )
                 )
-            parent_plan = distribution.computation_policy.plan_parent(
-                parent, characteristic, **request
-            )
+            parent_plan = parent_planner(distribution, parent, characteristic, **request)
             needed = request_domain(request.get("domain"))
             if (
                 needed is not None

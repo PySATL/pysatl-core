@@ -257,6 +257,21 @@ def test_nested_snapshots_survive_collection_and_sampling() -> None:
     assert np.all((samples >= 10) & (samples <= 18))
 
 
+@pytest.mark.parametrize("copy_policy", [False, True])
+def test_canonical_entry_adapter_does_not_retain_its_owner(copy_policy: bool) -> None:
+    base = DistributionTestBase().make_uniform_ppf_distribution()
+    distribution = affine(base, scale=2)
+    if copy_policy:
+        distribution = distribution.with_computation_policy(ComputationPolicy())
+    adapter = next(iter(distribution.entry_computations["cdf"].values()))
+    owner_ref = ref(distribution)
+    del distribution
+    gc.collect()
+    assert owner_ref() is None
+    with pytest.raises(RuntimeError, match="distribution has been released"):
+        adapter(0.5)
+
+
 def test_unknown_roles_and_missing_characteristics_fail_before_factories() -> None:
     base = DistributionTestBase().make_uniform_ppf_distribution()
 

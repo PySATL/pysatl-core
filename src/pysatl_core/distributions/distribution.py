@@ -184,26 +184,12 @@ class Distribution(ABC):
 
     def with_computation_policy(self, policy: ComputationPolicy | None) -> Self:
         """Copy preferences while retaining the same immutable parent snapshots."""
-        from pysatl_core.transformations.transformation_method import TransformationMethod
+        from pysatl_core.transformations.transformation_method import rebind_entry_computations
 
         cloned = copy(self)
         cloned._computation_identity = object()
         cloned._computation_policy = policy
-        cloned._entry_computations = MappingProxyType(
-            {
-                target: MappingProxyType(
-                    {
-                        name: TransformationMethod(
-                            spec=method.spec, owner=cloned, transformation=method.transformation
-                        )
-                        if isinstance(method, TransformationMethod)
-                        else method
-                        for name, method in variants.items()
-                    }
-                )
-                for target, variants in self.entry_computations.items()
-            }
-        )
+        cloned._entry_computations = rebind_entry_computations(self.entry_computations, cloned)
         return cloned
 
     @property

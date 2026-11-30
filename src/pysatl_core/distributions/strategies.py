@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from pysatl_core.distributions.computations.computation import (
         AnalyticalComputation,
+        ComputationMethodUnion,
         FittedComputationMethod,
     )
     from pysatl_core.distributions.computations.options import StepOptions
@@ -540,7 +541,8 @@ class DefaultComputationStrategy:
         RuntimeError
             If a cycle is detected during resolution.
         """
-        key = id(distr)
+        # Conversion execution views share the canonical computation identity.
+        key = id(distr._computation_identity)
         seen = self._resolving.setdefault(key, set())
         if state in seen:
             raise RuntimeError(
@@ -551,7 +553,7 @@ class DefaultComputationStrategy:
 
     def _pop_guard(self, distr: Distribution, state: GenericCharacteristicName) -> None:
         """Pop a characteristic from the resolution stack."""
-        key = id(distr)
+        key = id(distr._computation_identity)
         seen = self._resolving.get(key)
         if seen is not None:
             seen.discard(state)
@@ -774,6 +776,16 @@ class DefaultComputationStrategy:
             f"No applicable plan for '{state}' from entry_computations. {'; '.join(failures)}"
         )
 
+    def _plan_parent(
+        self, distr: Distribution, parent: Distribution, state: str, **request: Any
+    ) -> ComputationPlan:
+        return distr.computation_policy.plan_parent(parent, state, **request)
+
+    def _prepare_parent(
+        self, distr: Distribution, parent: Distribution, plan: ComputationPlan
+    ) -> Any:
+        return distr.computation_policy.prepare_parent(parent, plan)
+
     def _build_entry_plan(
         self,
         distr: Distribution,
@@ -809,7 +821,15 @@ class DefaultComputationStrategy:
             if name not in methods:
                 continue
             try:
-                entry = plan_entry(distr, methods[name], domain, options, char, comp)
+                entry = plan_entry(
+                    distr,
+                    methods[name],
+                    domain,
+                    options,
+                    char,
+                    comp,
+                    parent_planner=self._plan_parent,
+                )
             except RecursionError:
                 raise
             except RuntimeError as exc:
@@ -853,7 +873,7 @@ class DefaultComputationStrategy:
         sources: dict[str, dict[str, Method[Any, Any]]] = {}
         for parent, dependency in entry.parents:
             sources.setdefault(dependency.role, {})[dependency.characteristic] = (
-                distr.computation_policy.prepare_parent(parent, dependency.plan)
+                self._prepare_parent(distr, parent, dependency.plan)
             )
         inputs = (
             ("_distribution", distr._computation_identity),
@@ -1000,6 +1020,21 @@ class DefaultComputationStrategy:
         )
         return self.prepare_plan(plan, distr)
 
+    def _conversion_distribution(
+        self,
+        distr: Distribution,
+        method: ComputationMethodUnion,
+        sources: Mapping[str, tuple[ComputationPlan, Method[Any, Any]]],
+    ) -> Distribution:
+        from pysatl_core.distributions._computation_inputs import bind_computation_inputs
+        from pysatl_core.distributions.computations.computation import EvaluatorMethod
+
+        return (
+            bind_computation_inputs(distr, sources)
+            if isinstance(method, EvaluatorMethod)
+            else distr
+        )
+
     def _execute_plan(
         self,
         distr: Distribution,
@@ -1039,8 +1074,6 @@ class DefaultComputationStrategy:
             prepared_inputs: dict[GenericCharacteristicName, object] = {}
             selected_sources: dict[str, tuple[ComputationPlan, Method[Any, Any]]] = {}
             from pysatl_core.distributions._entry_computations import MethodIdentity, bounded_input
-            from pysatl_core.distributions._evaluator_inputs import bind_evaluator_inputs
-            from pysatl_core.distributions.computations.computation import EvaluatorMethod
 
             for source in cached_plan.source_plans:
                 source_method = self.prepare_plan(source, distr)
@@ -1081,12 +1114,14 @@ class DefaultComputationStrategy:
                 )
                 prepared = self._cache.get(cache_key) if self._enable_caching else None
                 if prepared is None:
-                    owner = distr
-                    if isinstance(method, EvaluatorMethod):
-                        owner = bind_evaluator_inputs(
-                            distr, {source: selected_sources[source] for source in method.sources}
-                        )
-                    prepared = _PreparedMethod(method.prepare(owner, **all_resolved))
+                    execution_distribution = self._conversion_distribution(
+                        distr,
+                        method,
+                        {source: selected_sources[source] for source in method.sources},
+                    )
+                    prepared = _PreparedMethod(
+                        method.prepare(execution_distribution, **all_resolved)
+                    )
                     if self._enable_caching and method.cacheable:
                         self._cache[cache_key] = prepared
 

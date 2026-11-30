@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from pysatl_core.distributions.distribution import Distribution
-    from pysatl_core.distributions.strategies import ComputationPlan
+    from pysatl_core.distributions.strategies import ComputationPlan, ComputationStrategy
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,8 @@ class ComputationPolicy:
 
     Subclasses may override ``plan_parent`` to alter forwarded requests, and
     ``prepare_parent`` to dispatch preparation of the exact returned plan.
+    Global planning passes its request owner explicitly to both hooks; policies
+    used with it must accept and forward the optional ``owner`` keyword.
     Selection, applicability checks and caches belong to each strategy.
     """
 
@@ -36,14 +38,25 @@ class ComputationPolicy:
         return self
 
     def plan_parent(
-        self, parent: Distribution, characteristic: str, **request: Any
+        self,
+        parent: Distribution,
+        characteristic: str,
+        *,
+        owner: ComputationStrategy | None = None,
+        **request: Any,
     ) -> ComputationPlan:
-        return parent.computation_strategy.explain_computation_path(
-            characteristic, parent, **request
-        )
+        strategy = owner if owner is not None else parent.computation_strategy
+        return strategy.explain_computation_path(characteristic, parent, **request)
 
-    def prepare_parent(self, parent: Distribution, plan: ComputationPlan) -> Any:
-        return parent.computation_strategy.prepare_plan(plan, parent)
+    def prepare_parent(
+        self,
+        parent: Distribution,
+        plan: ComputationPlan,
+        *,
+        owner: ComputationStrategy | None = None,
+    ) -> Any:
+        strategy = owner if owner is not None else parent.computation_strategy
+        return strategy.prepare_plan(plan, parent)
 
 
 DEFAULT_COMPUTATION_POLICY = ComputationPolicy()
