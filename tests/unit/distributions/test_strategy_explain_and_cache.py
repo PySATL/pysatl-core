@@ -1008,19 +1008,27 @@ class TestEvaluatorBypassCache:
 
 
 class TestCycleDetection:
-    def test_cycle_inside_fitter_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("enable_caching", [False, True])
+    def test_cycle_inside_fitter_raises(
+        self, monkeypatch: pytest.MonkeyPatch, enable_caching: bool
+    ) -> None:
         """A fitter that recursively asks the strategy for *its own*
         target must blow up with a clear error instead of silently
         recursing forever."""
         reg = CharacteristicRegistry()
         reg.add_characteristic("pdf", is_definitive=True)
         reg.add_characteristic("cdf", is_definitive=True)
+        calls = 0
+        recurse = True
 
         def fit_pdf_to_cdf(
             distribution: Distribution, **_kwargs: Any
         ) -> FittedComputationMethod[Any, Any]:
+            nonlocal calls
+            calls += 1
             # Re-asking for ``cdf`` while resolving ``cdf`` -> cycle.
-            distribution.query_method("cdf")
+            if recurse:
+                distribution.query_method("cdf")
             return FittedComputationMethod(
                 target="cdf",
                 sources=("pdf",),
@@ -1057,10 +1065,16 @@ class TestCycleDetection:
         # Need to plug the strategy into the distribution so that
         # ``distribution.query_method`` from inside the fitter actually
         # reuses the same strategy instance with its ``_resolving`` guard.
-        distr = distr.with_computation_strategy(DefaultComputationStrategy(enable_caching=False))
+        distr = distr.with_computation_strategy(
+            DefaultComputationStrategy(enable_caching=enable_caching)
+        )
 
         with pytest.raises(RuntimeError, match="Cycle detected"):
             distr.query_method("cdf")
+        assert calls == 1
+        recurse = False
+        assert distr.query_method("cdf")(0.0) == pytest.approx(0.0)
+        assert calls == 2
 
 
 # --------------------------------------------------------------------------- #

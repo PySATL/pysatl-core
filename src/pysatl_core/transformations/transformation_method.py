@@ -81,7 +81,11 @@ def normalize_specs(
 
 
 class TransformationMethod[In, Out](AnalyticalComputation[In, Out]):
-    """Named entry adapter; construction does not resolve parents or call a factory."""
+    """Named entry adapter; construction does not resolve parents or call a factory.
+
+    Canonical adapters refer weakly to their owner. Temporary execution views
+    retain their owner so captured adapters remain usable after preparation.
+    """
 
     __slots__ = ("spec", "transformation", "source_requirements")
 
@@ -90,9 +94,14 @@ class TransformationMethod[In, Out](AnalyticalComputation[In, Out]):
     source_requirements: Any
 
     def __init__(
-        self, *, spec: TransformationMethodSpec[In, Out], owner: Any, transformation: Any = None
+        self,
+        *,
+        spec: TransformationMethodSpec[In, Out],
+        owner: Any,
+        transformation: Any = None,
+        keep_owner_alive: bool = False,
     ) -> None:
-        owner_ref = ref(owner)
+        owner_ref = (lambda: owner) if keep_owner_alive else ref(owner)
 
         def deferred(*args: Any, **options: Any) -> Any:
             distribution = owner_ref()
@@ -114,6 +123,33 @@ class TransformationMethod[In, Out](AnalyticalComputation[In, Out]):
         object.__setattr__(self, "spec", spec)
         object.__setattr__(self, "transformation", transformation)
         object.__setattr__(self, "source_requirements", spec.source_requirements)
+
+
+def rebind_entry_computations(
+    entries: Mapping[str, Mapping[str, AnalyticalComputation[Any, Any]]],
+    owner: Any,
+    *,
+    keep_owner_alive: bool = False,
+) -> MappingProxyType[str, MappingProxyType[str, AnalyticalComputation[Any, Any]]]:
+    """Retain ready methods and bind deferred entry adapters to a copied owner."""
+    return MappingProxyType(
+        {
+            target: MappingProxyType(
+                {
+                    name: TransformationMethod(
+                        spec=method.spec,
+                        owner=owner,
+                        transformation=method.transformation,
+                        keep_owner_alive=keep_owner_alive,
+                    )
+                    if isinstance(method, TransformationMethod)
+                    else method
+                    for name, method in variants.items()
+                }
+            )
+            for target, variants in entries.items()
+        }
+    )
 
 
 __all__ = ["TransformationMethod"]
