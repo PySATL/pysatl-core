@@ -24,6 +24,7 @@ __license__ = "SPDX-License-Identifier: MIT"
 from functools import lru_cache
 
 from pysatl_core.families.builtins import (
+    configure_beta_family,
     configure_exponential_family,
     configure_gamma_family,
     configure_normal_family,
@@ -50,6 +51,7 @@ def configure_families_register() -> ParametricFamilyRegister:
     configure_uniform_family()
     configure_normal_family()
     configure_gamma_family()
+    configure_beta_family()
     return ParametricFamilyRegister()
 
 
