@@ -4,6 +4,8 @@ Core Type Definitions
 Fundamental types and data structures used throughout the PySATL core.
 """
 
+from __future__ import annotations
+
 __author__ = "Leonid Elkin, Mikhail Mikhailov"
 __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
@@ -11,8 +13,9 @@ __license__ = "SPDX-License-Identifier: MIT"
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
-from math import inf
-from typing import TYPE_CHECKING, Any, cast, overload
+from math import inf, isnan
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import numpy as np
 from mypy_extensions import KwArg
@@ -21,7 +24,9 @@ from numpy.typing import NDArray
 if TYPE_CHECKING:
     from pysatl_core.distributions.computations.computation import (
         AnalyticalComputation,
+        EvaluatorMethod,
         FittedComputationMethod,
+        FitterMethod,
     )
 
 
@@ -253,8 +258,10 @@ type GenericCharacteristicName = str
 type LabelName = str
 """Type alias for labels that distinguish computation variants."""
 
-DEFAULT_ANALYTICAL_COMPUTATION_LABEL: LabelName = "PySATL_default_analytical_computation"
-"""Default label for analytical methods when a label is not explicitly provided."""
+DEFAULT_ENTRY_COMPUTATION_LABEL: LabelName = "PySATL_default_analytical_computation"
+"""Default label for entry methods when a label is not explicitly provided."""
+DEFAULT_ANALYTICAL_COMPUTATION_LABEL: LabelName = DEFAULT_ENTRY_COMPUTATION_LABEL
+"""Compatibility alias retaining the original default label value."""
 
 type ParametrizationName = str
 """Type alias for parametrization names."""
@@ -411,7 +418,7 @@ class FamilyName(StrEnum):
 # Transformations Module Specific Type Aliases
 # ============================================================================
 
-type SourceRequirements = dict[ParentRole, tuple[GenericCharacteristicName, ...]]
+type SourceRequirements = Mapping[ParentRole, tuple[GenericCharacteristicName, ...]]
 """Required parent characteristics grouped by logical parent role."""
 
 type ResolvedSourceMethods = dict[
@@ -426,17 +433,66 @@ type TransformationEvaluator[In, Out] = Callable[..., ComputationFunc[In, Out]]
 type SourceRequirementsResolver = SourceRequirements | Callable[[object], SourceRequirements]
 """Static or owner-bound source requirements resolver."""
 
-type TransformationMethodSpec[In, Out] = tuple[
-    SourceRequirementsResolver,
-    TransformationEvaluator[In, Out],
+
+@dataclass(frozen=True, slots=True)
+class TransformationMethodSpec[In, Out]:
+    """Deferred entry variant. Factories receive operation state and resolved parents.
+
+    ``dependency_domains(state, domain, role, characteristic)`` returns the
+    required parent argument domain. ``None`` requests full coverage. The
+    optional ``dependency_options`` callback returns request keyword arguments
+    for that dependency; policy then forwards these to its own strategy.
+    """
+
+    source_requirements: SourceRequirementsResolver
+    factory: Callable[..., ComputationFunc[In, Out] | FitterMethod | EvaluatorMethod]
+    target: GenericCharacteristicName | None = None
+    variant_name: LabelName | None = None
+    mode: Literal["evaluate", "fit"] = "evaluate"
+    dependency_domains: Callable[..., tuple[float, float] | None] | None = None
+    dependency_options: Callable[..., Mapping[str, Any]] | None = None
+    options_descriptor: Any = None
+    coverage: tuple[float, float] | None = None
+    requires_finite_domain: bool = False
+
+    def __post_init__(self) -> None:
+        if self.mode not in {"fit", "evaluate"}:
+            raise ValueError("Execution mode must be 'fit' or 'evaluate'.")
+        if not callable(self.source_requirements):
+            object.__setattr__(
+                self,
+                "source_requirements",
+                MappingProxyType(
+                    {role: tuple(chars) for role, chars in self.source_requirements.items()}
+                ),
+            )
+        if self.coverage is not None:
+            left, right = map(float, self.coverage)
+            if isnan(left) or isnan(right) or left > right:
+                raise ValueError("Variant coverage must be ordered and cannot contain NaN.")
+            object.__setattr__(self, "coverage", (left, right))
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> TransformationMethodSpec[In, Out]:
+        return self
+
+
+type TransformationMethodSpecInput = (
+    TransformationMethodSpec[Any, Any]
+    | tuple[SourceRequirementsResolver, TransformationEvaluator[Any, Any]]
+)
+"""The existing requirements/factory pair remains an evaluate shorthand."""
+
+type NormalizedTransformationMethodSpecsMap = Mapping[
+    GenericCharacteristicName, Mapping[LabelName, TransformationMethodSpec[Any, Any]]
 ]
-"""Specification of one transformation method variant."""
+
 
 type TransformationMethodSpecsMap = Mapping[
     GenericCharacteristicName,
-    Mapping[LabelName, TransformationMethodSpec[Any, Any]],
+    Mapping[LabelName, TransformationMethodSpecInput],
 ]
-"""Mapping of target characteristic and label to method specifications."""
+"""Mapping of target characteristic and variant name to deferred specifications."""
+
 
 type ContinuousCdfEvaluator = Callable[..., ComputationFunc[NumericArray, NumericArray]]
 """Evaluator that builds a continuous CDF computation for binary transformations."""
@@ -450,6 +506,7 @@ __all__ = [
     "GenericCharacteristicName",
     "LabelName",
     "DEFAULT_ANALYTICAL_COMPUTATION_LABEL",
+    "DEFAULT_ENTRY_COMPUTATION_LABEL",
     "ParametrizationName",
     "ComputationFunc",
     "FitterFunc",
@@ -463,7 +520,9 @@ __all__ = [
     "SourceRequirementsResolver",
     "TransformationEvaluator",
     "TransformationMethodSpec",
+    "TransformationMethodSpecInput",
     "TransformationMethodSpecsMap",
+    "NormalizedTransformationMethodSpecsMap",
     "DistributionType",
     "Interval1D",
     "ContinuousSupportShape1D",

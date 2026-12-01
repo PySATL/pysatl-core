@@ -24,14 +24,10 @@ from pysatl_core.distributions.support import (
 )
 from pysatl_core.transformations.distribution import DerivedDistribution
 from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
-from pysatl_core.transformations.operations.methods._utils import (
-    _CachedDiscreteMassTable,
-    _eval_method_scalar,
-)
+from pysatl_core.transformations.operation_state import OperationState
 from pysatl_core.transformations.transformation_method import TransformationMethod
 from pysatl_core.types import (
     BinaryOperationName,
-    CharacteristicName,
     DistributionType,
     GenericCharacteristicName,
     Kind,
@@ -44,6 +40,7 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
+    from pysatl_core.distributions.policies import ComputationPolicy
     from pysatl_core.distributions.strategies import (
         ComputationStrategy,
         SamplingStrategy,
@@ -67,6 +64,7 @@ class BinaryDistribution(DerivedDistribution, ABC):
         methods: TransformationMethodSpecsMap,
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
         self._operation = operation
 
@@ -75,7 +73,6 @@ class BinaryDistribution(DerivedDistribution, ABC):
 
         self._left_distribution = left_snapshot
         self._right_distribution = right_snapshot
-        self._cached_discrete_mass_table: _CachedDiscreteMassTable | None = None
 
         distribution_type = self._validate_distribution_types(
             left_snapshot.distribution_type,
@@ -88,7 +85,10 @@ class BinaryDistribution(DerivedDistribution, ABC):
         self._transformation_methods = methods
         transformed_support = self._transform_support(left_snapshot.support, right_snapshot.support)
         self._precomputed_support = transformed_support
-        analytical_computations, loop_analytical_flags = self._build_analytical_computations(
+        self._operation_state = OperationState(
+            distribution_type, bases, transformed_support, operation=operation
+        )
+        entry_computations = self._build_entry_computations(
             distribution_type=distribution_type,
             bases=bases,
             methods=self._transformation_methods,
@@ -97,12 +97,12 @@ class BinaryDistribution(DerivedDistribution, ABC):
         super().__init__(
             distribution_type=distribution_type,
             bases=bases,
-            analytical_computations=analytical_computations,
+            entry_computations=entry_computations,
             transformation_name=TransformationName.BINARY,
             support=transformed_support,
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
-            loop_analytical_flags=loop_analytical_flags,
+            computation_policy=computation_policy,
         )
 
     @property
@@ -157,18 +157,15 @@ class BinaryDistribution(DerivedDistribution, ABC):
         """Apply binary operation to broadcast-compatible arrays."""
         return cast(NumericArray, np.asarray(self._operation_value(left, right), dtype=float))
 
-    def _build_analytical_computations(
+    def _build_entry_computations(
         self,
         *,
         distribution_type: DistributionType,
         bases: Mapping[ParentRole, LightweightDistribution],
         methods: TransformationMethodSpecsMap,
-    ) -> tuple[
-        Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]],
-        Mapping[GenericCharacteristicName, Mapping[LabelName, bool]],
-    ]:
+    ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]]:
         """
-        Build analytical computations for the concrete binary transformation.
+        Build entry computations for the concrete binary transformation.
         """
         kind = cast(Kind | None, getattr(distribution_type, "kind", None))
         if kind not in {Kind.CONTINUOUS, Kind.DISCRETE}:
@@ -179,9 +176,9 @@ class BinaryDistribution(DerivedDistribution, ABC):
         def _source_validator(role: ParentRole, characteristic: GenericCharacteristicName) -> bool:
             if characteristic in declared_registry_characteristics:
                 return True
-            return characteristic in bases[role].analytical_computations
+            return characteristic in bases[role].entry_computations
 
-        computations, loop_analytical_flags = self._build_transformation_analytical_computations(
+        computations = self._build_transformation_entry_computations(
             transformation_name=TransformationName.BINARY,
             bases=bases,
             methods=methods,
@@ -189,10 +186,10 @@ class BinaryDistribution(DerivedDistribution, ABC):
         )
 
         if computations:
-            return computations, loop_analytical_flags
+            return computations
 
         raise RuntimeError(
-            "Binary transformation produced no analytical computations. "
+            "Binary transformation produced no entry computations. "
             "At least one source characteristic must be present."
         )
 
@@ -249,66 +246,11 @@ class BinaryDistribution(DerivedDistribution, ABC):
         sources: ResolvedSourceMethods,
         **options: Any,
     ) -> tuple[NumericArray, NumericArray, NumericArray]:
-        """Build transformed finite PMF table for discrete parent supports."""
-        pmf_methods = {role: sources[role][CharacteristicName.PMF] for role in self.parent_roles}
-        cached = self._cached_discrete_mass_table
-        if not options and cached is not None and cached.matches(pmf_methods):
-            return cached.table
-
-        left_pmf = pmf_methods[_LEFT_ROLE]
-        right_pmf = pmf_methods[_RIGHT_ROLE]
-        left_points = self._discrete_points_for_role(_LEFT_ROLE)
-        right_points = self._discrete_points_for_role(_RIGHT_ROLE)
-        left_masses = np.asarray(
-            [_eval_method_scalar(left_pmf, float(x), **options) for x in left_points],
-            dtype=float,
+        """Use the operation state's shared, dependency-aware finite table."""
+        return cast(
+            tuple[NumericArray, NumericArray, NumericArray],
+            self.operation_state._discrete_mass_table(sources, **options),
         )
-        right_masses = np.asarray(
-            [_eval_method_scalar(right_pmf, float(y), **options) for y in right_points],
-            dtype=float,
-        )
-
-        positive_left = np.nonzero(left_masses > 0.0)[0]
-        positive_right = np.nonzero(right_masses > 0.0)[0]
-        left_values = left_points[positive_left]
-        left_weights = left_masses[positive_left]
-        right_values = right_points[positive_right]
-        right_weights = right_masses[positive_right]
-
-        if self.operation == BinaryOperationName.DIV:
-            nonzero_mask = ~np.isclose(right_values, 0.0, atol=0.0, rtol=0.0)
-            right_values = right_values[nonzero_mask]
-            right_weights = right_weights[nonzero_mask]
-
-        if left_values.size == 0 or right_values.size == 0:
-            raise RuntimeError("Binary discrete transformation produced an empty PMF table.")
-
-        transformed = self._operation_value_array(
-            left_values[:, None], right_values[None, :]
-        ).reshape(-1)
-        pair_weights = (left_weights[:, None] * right_weights[None, :]).reshape(-1)
-
-        rounded_points = np.round(transformed, 12)
-        unique_points, inverse = np.unique(rounded_points, return_inverse=True)
-        accumulated_masses = np.zeros_like(unique_points, dtype=float)
-        np.add.at(accumulated_masses, inverse, pair_weights)
-
-        positive_mass_mask = accumulated_masses > 0.0
-        points = unique_points[positive_mass_mask]
-        masses = accumulated_masses[positive_mass_mask]
-        total = float(np.sum(masses))
-        if total <= 0.0:
-            raise RuntimeError("Binary discrete transformation produced non-positive total mass.")
-        masses = cast(NumericArray, masses / total)
-        cdf_values = cast(NumericArray, np.cumsum(masses, dtype=float))
-        cdf_values[-1] = 1.0
-        output = (points, masses, cdf_values)
-        if not options:
-            self._cached_discrete_mass_table = _CachedDiscreteMassTable(
-                methods=pmf_methods,
-                table=output,
-            )
-        return output
 
     def _transform_support(
         self,

@@ -12,8 +12,14 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 
-from pysatl_core.distributions.computations.computation import Method
+from pysatl_core.distributions.computations.computation import (
+    FittedComputationMethod,
+    FitterMethod,
+    Method,
+)
+from pysatl_core.distributions.computations.options import ComputationOption, EdgeOptionsDescriptor
 from pysatl_core.transformations.operations.methods._utils import (
     _central_moments_from_raw,
     _eval_nullary_scalar,
@@ -26,7 +32,7 @@ from pysatl_core.transformations.operations.methods._utils import (
     _source_requirements_for_distribution_roles,
 )
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL,
     CharacteristicName,
     ComplexArray,
     ComputationFunc,
@@ -35,13 +41,12 @@ from pysatl_core.types import (
     NumericArray,
     ResolvedSourceMethods,
     SourceRequirements,
+    TransformationMethodSpec,
     TransformationMethodSpecsMap,
 )
 
 if TYPE_CHECKING:
-    from pysatl_core.transformations.operations.distributions.mixture import (
-        FiniteMixtureDistribution,
-    )
+    from pysatl_core.transformations.operation_state import OperationState
 
 
 def _requirements_for_all(
@@ -52,7 +57,7 @@ def _requirements_for_all(
 
 
 def _make_mean(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build mixture mean."""
@@ -70,7 +75,7 @@ def _make_mean(
 
 
 def _make_var(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build mixture variance."""
@@ -93,7 +98,7 @@ def _make_var(
 
 
 def _make_skew(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build mixture skewness."""
@@ -129,7 +134,7 @@ def _make_skew(
 
 
 def _make_kurt(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[Any, float]:
     """Build mixture raw or excess kurtosis."""
@@ -167,7 +172,7 @@ def _make_kurt(
 
 
 def _make_cf(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, ComplexArray]:
     """Build mixture characteristic function."""
@@ -189,7 +194,7 @@ def _make_cf(
 
 
 def _make_continuous_pdf(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build mixture PDF for continuous components."""
@@ -211,7 +216,7 @@ def _make_continuous_pdf(
 
 
 def _make_continuous_cdf(
-    distribution: FiniteMixtureDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
 ) -> ComputationFunc[NumericArray, NumericArray]:
     """Build mixture CDF for continuous components."""
@@ -232,21 +237,42 @@ def _make_continuous_cdf(
     return cast(ComputationFunc[NumericArray, NumericArray], _cdf)
 
 
+def _make_fitted_cdf(distribution: OperationState, sources: ResolvedSourceMethods) -> FitterMethod:
+    """Prepare a monotone cubic representation of the weighted component CDFs."""
+    evaluator = _make_continuous_cdf(distribution, sources)
+
+    def fit(
+        _snapshot: Any, *, domain: tuple[float, float], n_grid: int = 513
+    ) -> FittedComputationMethod[Any, Any]:
+        grid = np.linspace(*domain, n_grid)
+        values = np.asarray(cast(Any, evaluator)(grid), dtype=float)
+        if np.any(~np.isfinite(values)) or np.any(np.diff(values) < -1e-12):
+            raise ValueError("Component CDFs must be finite and nondecreasing on the fit domain.")
+        spline = PchipInterpolator(grid, np.clip(values, 0.0, 1.0), extrapolate=False)
+
+        def evaluate(data: Any, **_options: Any) -> Any:
+            return np.clip(spline(data), 0.0, 1.0)
+
+        return FittedComputationMethod("cdf", (), cast(ComputationFunc[Any, Any], evaluate))
+
+    return FitterMethod("cdf", (), fit)
+
+
 DEFAULT_FINITE_MIXTURE_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.CF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(CharacteristicName.CF),
             _make_cf,
         )
     },
     CharacteristicName.MEAN: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(CharacteristicName.MEAN),
             _make_mean,
         )
     },
     CharacteristicName.VAR: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(
                 CharacteristicName.MEAN,
                 CharacteristicName.VAR,
@@ -255,7 +281,7 @@ DEFAULT_FINITE_MIXTURE_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsM
         )
     },
     CharacteristicName.SKEW: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(
                 CharacteristicName.MEAN,
                 CharacteristicName.VAR,
@@ -265,7 +291,7 @@ DEFAULT_FINITE_MIXTURE_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsM
         )
     },
     CharacteristicName.KURT: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(
                 CharacteristicName.MEAN,
                 CharacteristicName.VAR,
@@ -279,13 +305,32 @@ DEFAULT_FINITE_MIXTURE_COMMON_TRANSFORMATION_METHODS: TransformationMethodSpecsM
 
 DEFAULT_FINITE_MIXTURE_CONTINUOUS_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.CDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        "evaluate": TransformationMethodSpec(
             _requirements_for_all(CharacteristicName.CDF),
             _make_continuous_cdf,
-        )
+            mode="evaluate",
+        ),
+        "fit": TransformationMethodSpec(
+            _requirements_for_all(CharacteristicName.CDF),
+            _make_fitted_cdf,
+            mode="fit",
+            requires_finite_domain=True,
+            options_descriptor=EdgeOptionsDescriptor(
+                name="mixture_cdf_fit",
+                computation_options=(
+                    ComputationOption(
+                        "n_grid",
+                        int,
+                        513,
+                        "Number of interpolation nodes",
+                        validate=lambda n: n >= 2,
+                    ),
+                ),
+            ),
+        ),
     },
     CharacteristicName.PDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(CharacteristicName.PDF),
             _make_continuous_pdf,
         )
@@ -294,19 +339,19 @@ DEFAULT_FINITE_MIXTURE_CONTINUOUS_TRANSFORMATION_METHODS: TransformationMethodSp
 
 DEFAULT_FINITE_MIXTURE_DISCRETE_TRANSFORMATION_METHODS: TransformationMethodSpecsMap = {
     CharacteristicName.PMF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(CharacteristicName.PMF),
             _make_discrete_pmf,
         )
     },
     CharacteristicName.CDF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(CharacteristicName.PMF),
             _make_discrete_cdf,
         )
     },
     CharacteristicName.PPF: {
-        DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+        DEFAULT_ENTRY_COMPUTATION_LABEL: (
             _requirements_for_all(CharacteristicName.PMF),
             _make_discrete_ppf,
         )

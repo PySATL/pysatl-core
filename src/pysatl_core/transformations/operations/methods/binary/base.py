@@ -32,9 +32,7 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
-    from pysatl_core.transformations.operations.distributions.binary.base import (
-        BinaryDistribution,
-    )
+    from pysatl_core.transformations.operation_state import OperationState
 
 _LEFT_ROLE: ParentRole = "left"
 _RIGHT_ROLE: ParentRole = "right"
@@ -49,7 +47,7 @@ def _requirements_both(*characteristics: GenericCharacteristicName) -> SourceReq
 
 
 def _make_mean_from_raw_moments(
-    distribution: BinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
     *,
     raw_moments_evaluator: _RawMomentsEvaluator,
@@ -64,7 +62,7 @@ def _make_mean_from_raw_moments(
 
 
 def _make_var_from_raw_moments(
-    distribution: BinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
     *,
     raw_moments_evaluator: _RawMomentsEvaluator,
@@ -79,7 +77,7 @@ def _make_var_from_raw_moments(
 
 
 def _make_skew_from_raw_moments(
-    distribution: BinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
     *,
     raw_moments_evaluator: _RawMomentsEvaluator,
@@ -97,7 +95,7 @@ def _make_skew_from_raw_moments(
 
 
 def _make_kurt_from_raw_moments(
-    distribution: BinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
     *,
     raw_moments_evaluator: _RawMomentsEvaluator,
@@ -114,7 +112,7 @@ def _make_kurt_from_raw_moments(
 
 
 def _make_continuous_ppf(
-    distribution: BinaryDistribution,
+    distribution: OperationState,
     sources: ResolvedSourceMethods,
     *,
     cdf_evaluator: ContinuousCdfEvaluator,
