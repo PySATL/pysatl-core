@@ -58,7 +58,7 @@ class TestLightweightBaseStorage(DistributionTestBase):
         assert isinstance(nested_base, LightweightDistribution)
         assert id(nested_base) != id(base)
 
-    def test_loop_analytical_flags_survive_lightweight_snapshot(self) -> None:
+    def test_entry_loops_survive_lightweight_snapshot(self) -> None:
         base = self.make_discrete_point_pmf_distribution()
         first = affine(base, scale=-1.0, shift=0.0)
         second = affine(first, scale=2.0, shift=1.0)
@@ -68,5 +68,4 @@ class TestLightweightBaseStorage(DistributionTestBase):
             DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
 
-        assert cdf_loop.edge_kind() == "entry_loop"
         assert cdf_loop.edge_kind() == "entry_loop"

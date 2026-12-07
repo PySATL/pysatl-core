@@ -57,8 +57,7 @@ class ComputationStep:
     sources : tuple[GenericCharacteristicName, ...]
         Characteristics consumed by this step.
     edge_kind : str
-        Underlying edge kind: ``"entry_loop"``,
-        ``"entry_loop"`` or ``"computation"``.
+        Underlying edge kind: ``"entry_loop"`` or ``"computation"``.
     method_name : str
         Human-readable identifier of the underlying method (descriptor
         ``name`` when available, otherwise ``target``).
@@ -230,7 +229,6 @@ class _CachedPlan:
     loop_method: Method[Any, Any] | None
     edges: tuple[ComputationEdgeMeta, ...]
     entry: EntryPlan | None = None
-    source_plans: tuple[ComputationPlan, ...] = ()
     request: dict[str, Any] = field(default_factory=dict)
     distribution_identity: object = None
 
@@ -767,7 +765,6 @@ class DefaultComputationStrategy:
                         ),
                         loop_method=None,
                         edges=tuple(path),
-                        source_plans=source_plans,
                     )
                 except RecursionError:
                     raise
@@ -1049,7 +1046,7 @@ class DefaultComputationStrategy:
             from pysatl_core.distributions._computation_inputs import bind_computation_inputs
             from pysatl_core.distributions._entry_computations import MethodIdentity, bounded_input
 
-            for source in cached_plan.source_plans:
+            for source in cached_plan.plan.source_plans:
                 source_method = self.prepare_plan(source, distr)
                 prepared_inputs[source.target] = (
                     distr._computation_identity,
@@ -1111,24 +1108,7 @@ class DefaultComputationStrategy:
                 # via distribution.query_method(method.target).
                 intermediate_key = (id(distr), method.target)
                 previous_plans.setdefault(intermediate_key, self._path_cache.get(intermediate_key))
-                self._path_cache[intermediate_key] = _CachedPlan(
-                    plan=ComputationPlan(
-                        target=method.target,
-                        _cache_key=intermediate_key,
-                        source=method.target,
-                        steps=(
-                            ComputationStep(
-                                target=method.target,
-                                sources=(method.target,),
-                                edge_kind="entry_loop",
-                                method_name=method.target,
-                            ),
-                        ),
-                    ),
-                    loop_method=fitted,
-                    edges=(),
-                    distribution_identity=distr._computation_identity,
-                )
+                self._path_cache[intermediate_key] = self._inject_method(distr, fitted)
                 selected_sources[method.target] = (self._path_cache[intermediate_key].plan, fitted)
                 injected_keys.append(intermediate_key)
 

@@ -10,13 +10,12 @@ __license__ = "SPDX-License-Identifier: MIT"
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from math import inf, isfinite
+from math import isfinite
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
 from pysatl_core.distributions.distribution import Distribution
-from pysatl_core.distributions.registry import characteristic_registry
 from pysatl_core.distributions.support import (
     ContinuousSupport,
     ExplicitTableDiscreteSupport,
@@ -84,7 +83,6 @@ class BinaryDistribution(DerivedDistribution, ABC):
         }
         self._transformation_methods = methods
         transformed_support = self._transform_support(left_snapshot.support, right_snapshot.support)
-        self._precomputed_support = transformed_support
         self._operation_state = OperationState(
             distribution_type, bases, transformed_support, operation=operation
         )
@@ -171,18 +169,10 @@ class BinaryDistribution(DerivedDistribution, ABC):
         if kind not in {Kind.CONTINUOUS, Kind.DISCRETE}:
             raise TypeError("Unsupported distribution kind for binary transformation.")
 
-        declared_registry_characteristics = characteristic_registry().declared_characteristics
-
-        def _source_validator(role: ParentRole, characteristic: GenericCharacteristicName) -> bool:
-            if characteristic in declared_registry_characteristics:
-                return True
-            return characteristic in bases[role].entry_computations
-
         computations = self._build_transformation_entry_computations(
             transformation_name=TransformationName.BINARY,
             bases=bases,
             methods=methods,
-            source_validator=_source_validator,
         )
 
         if computations:
@@ -215,31 +205,6 @@ class BinaryDistribution(DerivedDistribution, ABC):
                 "BinaryDistribution currently requires both parents to have the same kind."
             )
         return left_type
-
-    def _continuous_bounds_for_role(self, role: ParentRole) -> tuple[float, float]:
-        """Get integration bounds from continuous support or fallback to real line."""
-        support = (
-            self.left_distribution.support
-            if role == _LEFT_ROLE
-            else self.right_distribution.support
-        )
-        if isinstance(support, ContinuousSupport):
-            return float(support.left), float(support.right)
-        return -inf, inf
-
-    def _discrete_points_for_role(self, role: ParentRole) -> NumericArray:
-        """Get explicit discrete support points for one parent role."""
-        support = (
-            self.left_distribution.support
-            if role == _LEFT_ROLE
-            else self.right_distribution.support
-        )
-        if not isinstance(support, ExplicitTableDiscreteSupport):
-            raise RuntimeError(
-                "Binary discrete computations require ExplicitTableDiscreteSupport "
-                "for both parents."
-            )
-        return cast(NumericArray, np.asarray(support.points, dtype=float))
 
     def _discrete_mass_table(
         self,

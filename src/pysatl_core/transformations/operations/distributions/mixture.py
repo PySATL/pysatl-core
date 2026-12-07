@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from pysatl_core.distributions.distribution import _KEEP, Distribution
-from pysatl_core.distributions.registry import characteristic_registry
 from pysatl_core.distributions.support import (
     ContinuousSupport,
     ExplicitTableDiscreteSupport,
@@ -103,12 +102,6 @@ class FiniteMixtureDistribution(DerivedDistribution):
         )
         self._discrete_support = self._build_discrete_support()
         self._continuous_support = self._build_continuous_support()
-
-        self._discrete_points = (
-            cast(NumericArray, np.asarray(self._discrete_support.points, dtype=float))
-            if self._discrete_support is not None
-            else None
-        )
 
         bases: dict[ParentRole, LightweightDistribution] = dict(
             zip(roles, component_snapshots, strict=True)
@@ -303,18 +296,10 @@ class FiniteMixtureDistribution(DerivedDistribution):
         if kind not in {Kind.CONTINUOUS, Kind.DISCRETE}:
             raise TypeError("Unsupported distribution kind for finite mixture.")
 
-        declared_registry_characteristics = characteristic_registry().declared_characteristics
-
-        def _source_validator(role: ParentRole, characteristic: GenericCharacteristicName) -> bool:
-            if characteristic in declared_registry_characteristics:
-                return True
-            return characteristic in bases[role].entry_computations
-
         computations = self._build_transformation_entry_computations(
             transformation_name=TransformationName.FINITE_MIXTURE,
             bases=bases,
             methods=methods,
-            source_validator=_source_validator,
         )
         if computations:
             return computations

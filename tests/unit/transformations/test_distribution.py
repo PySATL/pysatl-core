@@ -61,12 +61,7 @@ class TestApproximatedDistribution(DistributionTestBase):
             approx.explain_computation_path(CharacteristicName.CDF).steps[0].edge_kind
             == "entry_loop"
         )
-        assert (
-            approx.explain_computation_path(CharacteristicName.CDF).steps[0].edge_kind
-            == "entry_loop"
-        )
 
         view = characteristic_registry().view(approx)
         for cdf_loop in view.variants(CharacteristicName.CDF, CharacteristicName.CDF).values():
-            assert cdf_loop.edge_kind() == "entry_loop"
             assert cdf_loop.edge_kind() == "entry_loop"

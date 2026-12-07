@@ -71,9 +71,7 @@ def normalize_specs(
                 spec,
                 target=target,
                 variant_name=name,
-                source_requirements=MappingProxyType(
-                    {role: tuple(chars) for role, chars in required.items()}
-                ),
+                source_requirements=required,
             )
         if available:
             normalized[target] = MappingProxyType(available)

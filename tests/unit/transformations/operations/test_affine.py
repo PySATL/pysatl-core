@@ -100,8 +100,6 @@ class TestAffineDistribution(DistributionTestBase):
         ]
 
         assert cdf_loop.edge_kind() == "entry_loop"
-        assert cdf_loop.edge_kind() == "entry_loop"
-        assert pmf_loop.edge_kind() == "entry_loop"
         assert pmf_loop.edge_kind() == "entry_loop"
 
         cdf = transformed.query_method(CharacteristicName.CDF)

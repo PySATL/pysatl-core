@@ -15,7 +15,7 @@ __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
 
 from abc import abstractmethod
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
@@ -144,7 +144,6 @@ class DerivedDistribution(TransformationOperatorsMixin, Distribution):
         transformation_name: TransformationName,
         bases: Mapping[ParentRole, Distribution],
         methods: TransformationMethodSpecsMap,
-        source_validator: Callable[[ParentRole, GenericCharacteristicName], bool] | None = None,
     ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]]:
         from pysatl_core.transformations.transformation_method import normalize_specs
 
