@@ -13,7 +13,7 @@ from pysatl_core.distributions.distribution import Distribution
 from pysatl_core.distributions.registry import characteristic_registry
 from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
 from pysatl_core.transformations.operations.distributions.affine import affine
-from pysatl_core.types import DEFAULT_ANALYTICAL_COMPUTATION_LABEL, CharacteristicName
+from pysatl_core.types import DEFAULT_ENTRY_COMPUTATION_LABEL, CharacteristicName
 from tests.unit.distributions.test_basic import DistributionTestBase
 
 _BASE_ROLE = "base"
@@ -58,15 +58,14 @@ class TestLightweightBaseStorage(DistributionTestBase):
         assert isinstance(nested_base, LightweightDistribution)
         assert id(nested_base) != id(base)
 
-    def test_loop_analytical_flags_survive_lightweight_snapshot(self) -> None:
+    def test_entry_loops_survive_lightweight_snapshot(self) -> None:
         base = self.make_discrete_point_pmf_distribution()
         first = affine(base, scale=-1.0, shift=0.0)
         second = affine(first, scale=2.0, shift=1.0)
 
         view = characteristic_registry().view(second)
         cdf_loop = view.variants(CharacteristicName.CDF, CharacteristicName.CDF)[
-            DEFAULT_ANALYTICAL_COMPUTATION_LABEL
+            DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
 
-        assert cdf_loop.edge_kind() == "transformation_loop"
-        assert not cdf_loop.is_analytical
+        assert cdf_loop.edge_kind() == "entry_loop"

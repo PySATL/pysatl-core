@@ -8,18 +8,83 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from scipy import stats
 
-from pysatl_core.distributions.computations.computation import AnalyticalComputation
+from pysatl_core.distributions.computations.computation import (
+    AnalyticalComputation,
+    FittedComputationMethod,
+    FitterMethod,
+)
 from pysatl_core.distributions.support import ContinuousSupport
 from pysatl_core.transformations.approximations import (
     CDFMonotoneSplineApproximation,
     PDFLinearInterpolationApproximation,
     PPFMonotoneSplineApproximation,
 )
-from pysatl_core.transformations.operations.distributions.affine import affine
-from pysatl_core.types import CharacteristicName, ComputationFunc, Kind
+from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
+from pysatl_core.transformations.operations.distributions.affine import AffineDistribution, affine
+from pysatl_core.types import (
+    CharacteristicName,
+    ComputationFunc,
+    Kind,
+    TransformationMethodSpec,
+    UnivariateContinuous,
+)
 from tests.unit.distributions.test_basic import DistributionTestBase
 from tests.utils.mocks import StandaloneEuclideanUnivariateDistribution
+
+
+@pytest.mark.parametrize("target", ["pdf", "ppf"])
+def test_materialization_passes_grid_domain_to_deferred_fit(target: str) -> None:
+    approximation: Any
+    function: Any
+    if target == "pdf":
+        limits = (-3.0, 3.0)
+        coverage = (-4.0, 4.0)
+        data = np.array([-2.0, 0.0, 2.0])
+        support = ContinuousSupport()
+        function = stats.norm.pdf
+        approximation = PDFLinearInterpolationApproximation(
+            n_grid=97, lower_limit=limits[0], upper_limit=limits[1]
+        )
+    else:
+        limits = (0.25, 0.75)
+        coverage = (0.2, 0.8)
+        data = np.array([0.25, 0.5, 0.75])
+        support = ContinuousSupport(0.0, 1.0)
+        function = np.asarray
+        approximation = PPFMonotoneSplineApproximation(
+            n_grid=65, lower_limit=limits[0], upper_limit=limits[1]
+        )
+    domains: list[tuple[float, float]] = []
+
+    def factory(state: Any, sources: Any) -> FitterMethod:
+        def fit(distribution: Any, *, domain: tuple[float, float]) -> Any:
+            domains.append(domain)
+            return FittedComputationMethod(target, (), lambda x, /, **kw: function(np.asarray(x)))
+
+        return FitterMethod(target, (), fit)
+
+    base = LightweightDistribution(
+        distribution_type=UnivariateContinuous,
+        entry_computations={target: AnalyticalComputation(target, lambda x, /, **kw: function(x))},
+        support=support,
+    )
+    distribution = AffineDistribution(
+        base,
+        scale=1,
+        methods={
+            target: {
+                "fit": TransformationMethodSpec(
+                    {}, factory, mode="fit", coverage=coverage, requires_finite_domain=True
+                )
+            }
+        },
+    )
+    assert distribution.query_method(target, domain=limits)(data) == pytest.approx(function(data))
+    materialized = distribution.approximate({target: approximation})
+    assert domains[-1] == limits
+    assert materialized.query_method(target)(data) == pytest.approx(function(data))
 
 
 class TestInterpolationApproximator(DistributionTestBase):
@@ -31,7 +96,7 @@ class TestInterpolationApproximator(DistributionTestBase):
 
         return StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.PDF: AnalyticalComputation[np.ndarray, np.ndarray](
                     target=CharacteristicName.PDF,
                     func=cast(ComputationFunc[np.ndarray, np.ndarray], _pdf),
@@ -49,7 +114,7 @@ class TestInterpolationApproximator(DistributionTestBase):
 
         return StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.CDF: AnalyticalComputation[np.ndarray, np.ndarray](
                     target=CharacteristicName.CDF,
                     func=cast(ComputationFunc[np.ndarray, np.ndarray], _cdf),
@@ -145,7 +210,7 @@ class TestInterpolationApproximator(DistributionTestBase):
             },
         )
 
-        assert set(approximated.analytical_computations) == {CharacteristicName.CDF}
+        assert set(approximated.entry_computations) == {CharacteristicName.CDF}
 
     def test_raises_when_distribution_cannot_provide_requested_characteristic(self) -> None:
         def _mean(**_kwargs: object) -> float:
@@ -153,23 +218,16 @@ class TestInterpolationApproximator(DistributionTestBase):
 
         source = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.MEAN: AnalyticalComputation[object, float](
                     target=CharacteristicName.MEAN,
                     func=_mean,
-                ),
-                CharacteristicName.PPF: AnalyticalComputation[float, float](
-                    target=CharacteristicName.PPF,
-                    func=cast(
-                        ComputationFunc[float, float],
-                        lambda data, **_kwargs: float(data),
-                    ),
                 ),
             },
         )
         transformed = affine(source, scale=1.0)
 
-        with pytest.raises(ValueError, match="requires an analytical method"):
+        with pytest.raises(ValueError, match="requires an entry method"):
             transformed.approximate(
                 methods={
                     CharacteristicName.PDF: PDFLinearInterpolationApproximation(),

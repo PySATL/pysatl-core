@@ -13,6 +13,7 @@ __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from pysatl_core.distributions.computations.computation import AnalyticalComputation
@@ -25,10 +26,13 @@ from pysatl_core.types import (
     DistributionType,
     GenericCharacteristicName,
     LabelName,
+    NormalizedTransformationMethodSpecsMap,
     ParentRole,
+    TransformationName,
 )
 
 if TYPE_CHECKING:
+    from pysatl_core.distributions.policies import ComputationPolicy
     from pysatl_core.distributions.support import Support
 
 
@@ -40,13 +44,7 @@ class LightweightDistribution(Distribution):
     ----------
     distribution_type : DistributionType
         Type descriptor of the distribution.
-    analytical_computations : Mapping[
-        GenericCharacteristicName,
-        (
-            AnalyticalComputation[Any, Any]
-            | Mapping[LabelName, AnalyticalComputation[Any, Any]]
-        ),
-    ]
+    entry_computations : Mapping
         Labeled characteristic methods exposed by the snapshot.
     support : Support | None, optional
         Support metadata copied from the source distribution.
@@ -56,18 +54,13 @@ class LightweightDistribution(Distribution):
         Computation strategy attached to the snapshot.
     bases : Mapping[ParentRole, LightweightDistribution] | None, optional
         Lightweight base snapshots for chained transformations.
-    loop_analytical_flags : Mapping[
-        GenericCharacteristicName,
-        Mapping[LabelName, bool],
-    ] | None, optional
-        Optional analytical flags for loop variants.
     """
 
     def __init__(
         self,
         *,
         distribution_type: DistributionType,
-        analytical_computations: Mapping[
+        entry_computations: Mapping[
             GenericCharacteristicName,
             (AnalyticalComputation[Any, Any] | Mapping[LabelName, AnalyticalComputation[Any, Any]]),
         ],
@@ -75,22 +68,36 @@ class LightweightDistribution(Distribution):
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
         bases: Mapping[ParentRole, LightweightDistribution] | None = None,
-        loop_analytical_flags: (
-            Mapping[GenericCharacteristicName, Mapping[LabelName, bool]] | None
-        ) = None,
+        method_specs: NormalizedTransformationMethodSpecsMap | None = None,
+        transformation_name: TransformationName | None = None,
+        operation_state: Any = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
-        self._loop_analytical_flags = {
-            characteristic_name: dict(flags_by_label)
-            for characteristic_name, flags_by_label in (loop_analytical_flags or {}).items()
-        }
+        self._bases = MappingProxyType(dict(bases or {}))
+        self._method_specs = method_specs or MappingProxyType({})
+        self._transformation_name = transformation_name
+        self._operation_state = operation_state
+        if self._method_specs:
+            from pysatl_core.transformations.transformation_method import TransformationMethod
+
+            entry_computations = {
+                target: {
+                    name: TransformationMethod(
+                        spec=spec, owner=self, transformation=transformation_name
+                    )
+                    for name, spec in variants.items()
+                }
+                for target, variants in self._method_specs.items()
+            }
         super().__init__(
             distribution_type=distribution_type,
-            analytical_computations=analytical_computations,
+            entry_computations=entry_computations,
             support=support,
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
         )
-        self._bases = dict(bases or {})
+        if computation_policy is not None:
+            self._computation_policy = computation_policy
 
     @classmethod
     def from_distribution(cls, distribution: Distribution) -> LightweightDistribution:
@@ -133,29 +140,19 @@ class LightweightDistribution(Distribution):
 
         snapshot = cls(
             distribution_type=distribution.distribution_type,
-            analytical_computations=distribution.analytical_computations,
+            entry_computations=distribution.entry_computations,
             support=distribution.support,
             sampling_strategy=distribution.sampling_strategy,
             computation_strategy=distribution.computation_strategy,
-            bases={},
-            loop_analytical_flags=cls._collect_loop_flags(distribution),
+            bases=getattr(distribution, "bases", {}),
+            method_specs=getattr(distribution, "method_specs", None),
+            transformation_name=getattr(distribution, "transformation_name", None),
+            operation_state=getattr(distribution, "operation_state", None),
+            computation_policy=getattr(distribution, "computation_policy", None),
         )
         memo[distribution_id] = snapshot
-        snapshot._bases = cls._collect_bases(distribution, memo)
+        snapshot._bases = MappingProxyType(cls._collect_bases(distribution, memo))
         return snapshot
-
-    @staticmethod
-    def _collect_loop_flags(
-        distribution: Distribution,
-    ) -> dict[GenericCharacteristicName, dict[LabelName, bool]]:
-        """Collect loop analytical flags from the source distribution."""
-        return {
-            characteristic_name: {
-                label_name: distribution.loop_is_analytical(characteristic_name, label_name)
-                for label_name in labeled_methods
-            }
-            for characteristic_name, labeled_methods in distribution.analytical_computations.items()
-        }
 
     @classmethod
     def _collect_bases(
@@ -181,13 +178,21 @@ class LightweightDistribution(Distribution):
         """Get lightweight base snapshots grouped by role."""
         return self._bases
 
-    def loop_is_analytical(
-        self,
-        characteristic_name: GenericCharacteristicName,
-        label_name: LabelName,
-    ) -> bool:
-        """Return preserved loop analytical flag for the snapshot."""
-        return self._loop_analytical_flags.get(characteristic_name, {}).get(label_name, True)
+    @property
+    def parent_roles(self) -> tuple[ParentRole, ...]:
+        return tuple(self._bases)
+
+    @property
+    def transformation_name(self) -> TransformationName | None:
+        return self._transformation_name
+
+    @property
+    def method_specs(self) -> NormalizedTransformationMethodSpecsMap:
+        return self._method_specs
+
+    @property
+    def operation_state(self) -> Any:
+        return self._operation_state
 
     def _clone_with_strategies(
         self,
@@ -198,12 +203,15 @@ class LightweightDistribution(Distribution):
         """Return a copy of the snapshot with updated strategies."""
         return LightweightDistribution(
             distribution_type=self.distribution_type,
-            analytical_computations=self.analytical_computations,
+            entry_computations=self.entry_computations,
             support=self.support,
             sampling_strategy=self._new_sampling_strategy(sampling_strategy),
             computation_strategy=self._new_computation_strategy(computation_strategy),
             bases=self._bases,
-            loop_analytical_flags=self._loop_analytical_flags,
+            method_specs=self._method_specs,
+            transformation_name=self.transformation_name,
+            operation_state=self._operation_state,
+            computation_policy=self.computation_policy,
         )
 
 

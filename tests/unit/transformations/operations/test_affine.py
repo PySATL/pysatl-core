@@ -6,24 +6,78 @@ __license__ = "SPDX-License-Identifier: MIT"
 
 from typing import Any, cast
 
+import numpy as np
 import pytest
 
-from pysatl_core.distributions.computations.computation import AnalyticalComputation
+from pysatl_core.distributions.computations.computation import (
+    AnalyticalComputation,
+    FittedComputationMethod,
+    FitterMethod,
+)
 from pysatl_core.distributions.registry import characteristic_registry
 from pysatl_core.distributions.strategies import DefaultComputationStrategy
-from pysatl_core.distributions.support import ContinuousSupport
-from pysatl_core.transformations.operations.distributions.affine import affine
+from pysatl_core.distributions.support import ContinuousSupport, ExplicitTableDiscreteSupport
+from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
+from pysatl_core.transformations.operations.distributions.affine import AffineDistribution, affine
 from pysatl_core.types import (
-    DEFAULT_ANALYTICAL_COMPUTATION_LABEL,
+    DEFAULT_ENTRY_COMPUTATION_LABEL,
     CharacteristicName,
     ComputationFunc,
     Kind,
     Method,
     ResolvedSourceMethods,
+    TransformationMethodSpec,
     TransformationMethodSpecsMap,
+    UnivariateDiscrete,
 )
 from tests.unit.distributions.test_basic import DistributionTestBase
 from tests.utils.mocks import MockSamplingStrategy, StandaloneEuclideanUnivariateDistribution
+
+
+@pytest.mark.parametrize("domain", [(0.2, 0.8), (0.1, 0.9)])
+def test_negative_discrete_ppf_prepares_domain_used_at_boundaries(
+    domain: tuple[float, float],
+) -> None:
+    domains: list[tuple[float, float]] = []
+
+    def ppf(data: Any, /, **options: Any) -> Any:
+        return np.where(np.asarray(data) <= 0.3, 0.0, 1.0)
+
+    def factory(state: Any, sources: Any) -> FitterMethod:
+        def fit(distribution: Any, *, domain: tuple[float, float]) -> Any:
+            domains.append(domain)
+            return FittedComputationMethod("ppf", (), ppf)
+
+        return FitterMethod("ppf", (), fit)
+
+    base = LightweightDistribution(
+        distribution_type=UnivariateDiscrete,
+        entry_computations={"ppf": AnalyticalComputation("ppf", ppf)},
+        support=ExplicitTableDiscreteSupport([0.0, 1.0]),
+    )
+    parent = AffineDistribution(
+        base,
+        scale=1,
+        methods={
+            "ppf": {
+                "fit": TransformationMethodSpec(
+                    {}, factory, mode="fit", requires_finite_domain=True
+                )
+            }
+        },
+    )
+    distribution = affine(parent, scale=-1)
+    plan = distribution.explain_computation_path("ppf", domain=domain)
+    expected_domain = tuple(
+        float(np.nextafter(1.0 - endpoint, 1.0)) for endpoint in reversed(domain)
+    )
+    assert plan.dependencies[0].domain == expected_domain
+    assert domains == []
+    method = distribution.query_method("ppf", domain=domain)
+    assert domains == [expected_domain]
+    assert method(np.array([domain[0], 0.5, 0.7, domain[1]])) == pytest.approx(
+        [-1.0, -1.0, -1.0, 0.0]
+    )
 
 
 class TestAffineDistribution(DistributionTestBase):
@@ -33,38 +87,35 @@ class TestAffineDistribution(DistributionTestBase):
 
         assert transformed.parent_roles == ("base",)
 
-    def test_negative_scale_marks_cdf_as_transformation_loop(self) -> None:
+    def test_negative_scale_exposes_cdf_and_pmf_entry_loops(self) -> None:
         base = self.make_discrete_point_pmf_distribution()
         transformed = affine(base, scale=-1.0, shift=0.0)
 
         view = characteristic_registry().view(transformed)
         cdf_loop = view.variants(CharacteristicName.CDF, CharacteristicName.CDF)[
-            DEFAULT_ANALYTICAL_COMPUTATION_LABEL
+            DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
         pmf_loop = view.variants(CharacteristicName.PMF, CharacteristicName.PMF)[
-            DEFAULT_ANALYTICAL_COMPUTATION_LABEL
+            DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
 
-        assert cdf_loop.edge_kind() == "transformation_loop"
-        assert not cdf_loop.is_analytical
-        assert pmf_loop.edge_kind() == "analytical_loop"
-        assert pmf_loop.is_analytical
-        assert view.analytical_variants(CharacteristicName.CDF) == {}
+        assert cdf_loop.edge_kind() == "entry_loop"
+        assert pmf_loop.edge_kind() == "entry_loop"
 
         cdf = transformed.query_method(CharacteristicName.CDF)
         assert cdf(0.0) == pytest.approx(1.0)
         assert cdf(-2.0) == pytest.approx(0.3)
 
-    def test_includes_only_present_base_characteristics(self) -> None:
+    def test_includes_reachable_parent_characteristics(self) -> None:
         base = self.make_logistic_cdf_distribution()
         transformed = affine(base, scale=2.0, shift=1.0)
 
-        assert set(transformed.analytical_computations) == {CharacteristicName.CDF}
+        assert {CharacteristicName.CDF}.issubset(transformed.entry_computations)
         view = characteristic_registry().view(transformed)
         cdf_loop = view.variants(CharacteristicName.CDF, CharacteristicName.CDF)[
-            DEFAULT_ANALYTICAL_COMPUTATION_LABEL
+            DEFAULT_ENTRY_COMPUTATION_LABEL
         ]
-        assert cdf_loop.is_analytical
+        assert cdf_loop.edge_kind() == "entry_loop"
 
     def test_with_sampling_strategy_preserves_concrete_type(self) -> None:
         base = self.make_logistic_cdf_distribution()
@@ -120,7 +171,7 @@ class TestAffineDistribution(DistributionTestBase):
 
         base = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.CDF: AnalyticalComputation[float, float](
                     target=CharacteristicName.CDF,
                     func=cast(ComputationFunc[float, float], _cdf),
@@ -150,7 +201,7 @@ class TestAffineDistribution(DistributionTestBase):
 
         methods: TransformationMethodSpecsMap = {
             CharacteristicName.CDF: {
-                DEFAULT_ANALYTICAL_COMPUTATION_LABEL: (
+                DEFAULT_ENTRY_COMPUTATION_LABEL: (
                     {"base": (CharacteristicName.CDF,)},
                     _custom_cdf,
                 )
@@ -159,5 +210,5 @@ class TestAffineDistribution(DistributionTestBase):
 
         transformed = affine(base, scale=2.0, shift=0.5, methods=methods)
 
-        assert set(transformed.analytical_computations) == {CharacteristicName.CDF}
+        assert {CharacteristicName.CDF}.issubset(transformed.entry_computations)
         assert transformed.query_method(CharacteristicName.CDF)(0.5) == pytest.approx(0.0)

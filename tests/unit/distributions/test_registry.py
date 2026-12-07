@@ -77,7 +77,7 @@ class TestCharacteristicRegistry(DistributionTestBase):
 
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.CDF: {
                     "primary": AnalyticalComputation[np.ndarray, np.ndarray](
                         target=CharacteristicName.CDF,
@@ -96,10 +96,8 @@ class TestCharacteristicRegistry(DistributionTestBase):
         loops = view.variants(CharacteristicName.CDF, CharacteristicName.CDF)
 
         assert set(loops.keys()) == {"primary", "secondary"}
-        assert all(edge.is_analytical for edge in loops.values())
-        assert view.analytical_variants(CharacteristicName.CDF) == loops
 
-    def test_strategy_prefers_first_analytical_loop(self) -> None:
+    def test_strategy_preserves_first_entry_loop(self) -> None:
         def cdf_first(x: np.ndarray, **_kwargs: Any) -> np.ndarray:
             return np.full_like(np.atleast_1d(np.asarray(x, dtype=float)), 0.25)
 
@@ -108,7 +106,7 @@ class TestCharacteristicRegistry(DistributionTestBase):
 
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 CharacteristicName.CDF: {
                     "first": AnalyticalComputation[np.ndarray, np.ndarray](
                         target=CharacteristicName.CDF,
@@ -274,7 +272,6 @@ class TestCharacteristicRegistry(DistributionTestBase):
 
         variants = view.variants("src", "dst")
         assert set(variants.keys()) == {DEFAULT_COMPUTATION_KEY, "fast"}
-        assert all(not edge.is_analytical for edge in variants.values())
 
         path = view.find_path("src", "dst", prefer_label="fast")
         assert path is not None
@@ -331,7 +328,7 @@ class TestCharacteristicRegistry(DistributionTestBase):
 
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 "A": {"default": AnalyticalComputation[Any, Any](target="A", func=a_func)},
                 "B": {"default": AnalyticalComputation[Any, Any](target="B", func=b_func)},
             },
@@ -471,7 +468,7 @@ class TestCharacteristicRegistry(DistributionTestBase):
         pdf_func = cast(Callable[[float, KwArg(Any)], float], lambda _x, **_opts: 1.0)
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 "pdf": {"default": AnalyticalComputation[Any, Any](target="pdf", func=pdf_func)}
             },
             support=ContinuousSupport(),

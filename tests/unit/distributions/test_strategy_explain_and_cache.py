@@ -25,6 +25,7 @@ from pysatl_core.distributions.computations.options import (
     ResolvedEdgeOptions,
 )
 from pysatl_core.distributions.distribution import Distribution
+from pysatl_core.distributions.plans import ConversionComputationPlan, EntryComputationPlan
 from pysatl_core.distributions.registry import CharacteristicRegistry
 from pysatl_core.distributions.strategies import (
     ComputationPlan,
@@ -33,6 +34,7 @@ from pysatl_core.distributions.strategies import (
     _freeze_options,
 )
 from pysatl_core.distributions.support import ContinuousSupport
+from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
 from pysatl_core.types import EvaluatorFunc, Kind
 from tests.utils.mocks import StandaloneEuclideanUnivariateDistribution
 
@@ -105,7 +107,7 @@ def _make_pdf_distribution() -> StandaloneEuclideanUnivariateDistribution:
     pdf_func = cast(Callable[[float, KwArg(Any)], float], lambda _x, **_o: 1.0)
     return StandaloneEuclideanUnivariateDistribution(
         kind=Kind.CONTINUOUS,
-        analytical_computations={
+        entry_computations={
             "pdf": {"default": AnalyticalComputation[float, float](target="pdf", func=pdf_func)}
         },
         support=ContinuousSupport(),
@@ -208,12 +210,13 @@ class TestExplainAndPathCache:
         plan = strategy.explain_computation_path("pdf", distr)
 
         assert isinstance(plan, ComputationPlan)
+        assert isinstance(plan, EntryComputationPlan)
         assert plan.target == "pdf"
         assert plan.source == "pdf"
         assert len(plan.steps) == 1
         step = plan.steps[0]
         assert isinstance(step, ComputationStep)
-        assert step.edge_kind in {"analytical_loop", "transformation_loop"}
+        assert step.edge_kind in {"entry_loop"}
         assert step.target == "pdf"
         assert step.sources == ("pdf",)
 
@@ -231,6 +234,7 @@ class TestExplainAndPathCache:
 
         plan = strategy.explain_computation_path("cdf", distr)
 
+        assert isinstance(plan, ConversionComputationPlan)
         assert plan.source == "pdf"
         assert plan.target == "cdf"
         assert len(plan.steps) == 1
@@ -653,8 +657,6 @@ class TestMultiEdgePaths:
         with pytest.raises(RuntimeError, match="PPF preparation failed"):
             distr.query_method("ppf", options=opts, characteristic_options={"unused": 1})
         assert fit_calls == {"pdf_to_cdf": 1, "cdf_to_ppf": 1}
-        assert strategy._resolving == {}
-        assert strategy._char_options_stack == []
 
         # A new query must not see the temporary CDF loop from the failed call.
         assert distr.query_method("cdf")(0.0) == pytest.approx(0.5)
@@ -689,7 +691,25 @@ class TestMultiEdgePaths:
 
 
 class TestNonRegistryAndErrors:
-    def test_explain_for_non_registry_analytical_characteristic(
+    def test_non_registry_entry_plan_uses_entry_loop(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        reg = CharacteristicRegistry()
+        reg.add_characteristic("pdf", is_definitive=True)
+        monkeypatch.setattr(strategies_module, "characteristic_registry", lambda: reg)
+
+        method = AnalyticalComputation[Any, Any](
+            target="custom_metric", func=lambda **_options: 42.0
+        )
+        distr = LightweightDistribution(
+            distribution_type=_make_pdf_distribution().distribution_type,
+            entry_computations={"custom_metric": {"approximate": method}},
+        )
+
+        plan = distr.explain_computation_path("custom_metric")
+        assert len(plan.steps) == 1
+        assert plan.steps[0].edge_kind == "entry_loop"
+        assert distr.query_method("custom_metric") is method
+
+    def test_explain_for_non_registry_entry_characteristic(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """``state`` provided directly by the distribution but not declared
@@ -703,7 +723,7 @@ class TestNonRegistryAndErrors:
         pdf_func = cast(Callable[[float, KwArg(Any)], float], lambda _x, **_o: 1.0)
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 "pdf": {
                     "default": AnalyticalComputation[float, float](target="pdf", func=pdf_func)
                 },
@@ -722,7 +742,7 @@ class TestNonRegistryAndErrors:
         assert plan.source == "custom_metric"
         assert plan.target == "custom_metric"
         assert len(plan.steps) == 1
-        assert plan.steps[0].edge_kind == "analytical_loop"
+        assert plan.steps[0].edge_kind == "entry_loop"
 
         method = strategy.query_method("custom_metric", distr)
         assert method() == pytest.approx(42.0)
@@ -736,7 +756,7 @@ class TestNonRegistryAndErrors:
         monkeypatch.setattr(strategies_module, "characteristic_registry", lambda: reg)
         strategy = DefaultComputationStrategy()
 
-        with pytest.raises(RuntimeError, match="not declared in the registry"):
+        with pytest.raises(RuntimeError, match="No applicable plan"):
             strategy.query_method("does_not_exist", distr)
 
     def test_query_method_raises_when_no_path_exists(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -785,7 +805,7 @@ class TestNonRegistryAndErrors:
 
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 "unrelated": {
                     "default": AnalyticalComputation[Any, Any](target="unrelated", func=custom_func)
                 },
@@ -795,7 +815,7 @@ class TestNonRegistryAndErrors:
         monkeypatch.setattr(strategies_module, "characteristic_registry", lambda: reg)
         strategy = DefaultComputationStrategy()
 
-        with pytest.raises(RuntimeError, match="No conversion path"):
+        with pytest.raises(RuntimeError, match="No applicable plan"):
             strategy.query_method("cdf", distr)
 
 
@@ -864,7 +884,7 @@ class TestHyperedgePlan:
 
         distr = StandaloneEuclideanUnivariateDistribution(
             kind=Kind.CONTINUOUS,
-            analytical_computations={
+            entry_computations={
                 "A": {"default": AnalyticalComputation[Any, Any](target="A", func=a_func)},
                 "B": {"default": AnalyticalComputation[Any, Any](target="B", func=b_func)},
             },
@@ -991,19 +1011,27 @@ class TestEvaluatorBypassCache:
 
 
 class TestCycleDetection:
-    def test_cycle_inside_fitter_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("enable_caching", [False, True])
+    def test_cycle_inside_fitter_raises(
+        self, monkeypatch: pytest.MonkeyPatch, enable_caching: bool
+    ) -> None:
         """A fitter that recursively asks the strategy for *its own*
         target must blow up with a clear error instead of silently
         recursing forever."""
         reg = CharacteristicRegistry()
         reg.add_characteristic("pdf", is_definitive=True)
         reg.add_characteristic("cdf", is_definitive=True)
+        calls = 0
+        recurse = True
 
         def fit_pdf_to_cdf(
             distribution: Distribution, **_kwargs: Any
         ) -> FittedComputationMethod[Any, Any]:
+            nonlocal calls
+            calls += 1
             # Re-asking for ``cdf`` while resolving ``cdf`` -> cycle.
-            distribution.query_method("cdf")
+            if recurse:
+                distribution.query_method("cdf")
             return FittedComputationMethod(
                 target="cdf",
                 sources=("pdf",),
@@ -1040,10 +1068,16 @@ class TestCycleDetection:
         # Need to plug the strategy into the distribution so that
         # ``distribution.query_method`` from inside the fitter actually
         # reuses the same strategy instance with its ``_resolving`` guard.
-        distr = distr.with_computation_strategy(DefaultComputationStrategy(enable_caching=False))
+        distr = distr.with_computation_strategy(
+            DefaultComputationStrategy(enable_caching=enable_caching)
+        )
 
         with pytest.raises(RuntimeError, match="Cycle detected"):
             distr.query_method("cdf")
+        assert calls == 1
+        recurse = False
+        assert distr.query_method("cdf")(0.0) == pytest.approx(0.0)
+        assert calls == 2
 
 
 # --------------------------------------------------------------------------- #

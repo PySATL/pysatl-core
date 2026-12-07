@@ -21,6 +21,7 @@ from pysatl_core.distributions.support import (
 )
 from pysatl_core.transformations.distribution import DerivedDistribution
 from pysatl_core.transformations.lightweight_distribution import LightweightDistribution
+from pysatl_core.transformations.operation_state import OperationState
 from pysatl_core.transformations.operations.methods.affine import (
     default_affine_transformation_methods,
 )
@@ -37,6 +38,7 @@ from pysatl_core.types import (
 )
 
 if TYPE_CHECKING:
+    from pysatl_core.distributions.policies import ComputationPolicy
     from pysatl_core.distributions.strategies import (
         ComputationStrategy,
         SamplingStrategy,
@@ -75,6 +77,7 @@ class AffineDistribution(DerivedDistribution):
         methods: TransformationMethodSpecsMap | None = None,
         sampling_strategy: SamplingStrategy | None = None,
         computation_strategy: ComputationStrategy | None = None,
+        computation_policy: ComputationPolicy | None = None,
     ) -> None:
         if scale == 0.0:
             raise ValueError("scale must be non-zero for an affine transformation.")
@@ -85,6 +88,13 @@ class AffineDistribution(DerivedDistribution):
         self._shift = shift
         distribution_type = self._validate_distribution_type(base_snapshot.distribution_type)
         bases: dict[ParentRole, LightweightDistribution] = {_BASE_ROLE: base_snapshot}
+        self._operation_state = OperationState(
+            distribution_type,
+            bases,
+            self._transform_support(base_snapshot.support),
+            scale=scale,
+            shift=shift,
+        )
         self._transformation_methods = self._resolve_transformation_methods(
             methods=methods,
             default_methods=default_affine_transformation_methods(
@@ -92,7 +102,7 @@ class AffineDistribution(DerivedDistribution):
                 scale=scale,
             ),
         )
-        analytical_computations, loop_analytical_flags = self._build_analytical_computations(
+        entry_computations = self._build_entry_computations(
             distribution_type=distribution_type,
             bases=bases,
             methods=self._transformation_methods,
@@ -101,12 +111,12 @@ class AffineDistribution(DerivedDistribution):
         super().__init__(
             distribution_type=distribution_type,
             bases=bases,
-            analytical_computations=analytical_computations,
+            entry_computations=entry_computations,
             transformation_name=TransformationName.AFFINE,
             support=self._transform_support(base_snapshot.support),
             sampling_strategy=sampling_strategy,
             computation_strategy=computation_strategy,
-            loop_analytical_flags=loop_analytical_flags,
+            computation_policy=computation_policy,
         )
 
     @property
@@ -151,6 +161,7 @@ class AffineDistribution(DerivedDistribution):
             methods=self._transformation_methods,
             sampling_strategy=self._new_sampling_strategy(sampling_strategy),
             computation_strategy=self._new_computation_strategy(computation_strategy),
+            computation_policy=self.computation_policy,
         )
 
     def _validate_distribution_type(self, distribution_type: DistributionType) -> DistributionType:
@@ -170,31 +181,28 @@ class AffineDistribution(DerivedDistribution):
 
         return distribution_type
 
-    def _build_analytical_computations(
+    def _build_entry_computations(
         self,
         *,
         distribution_type: DistributionType,
         bases: Mapping[ParentRole, LightweightDistribution],
         methods: TransformationMethodSpecsMap,
-    ) -> tuple[
-        Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]],
-        Mapping[GenericCharacteristicName, Mapping[LabelName, bool]],
-    ]:
-        """Build analytical computations for the affine transformation."""
+    ) -> Mapping[GenericCharacteristicName, Mapping[LabelName, TransformationMethod[Any, Any]]]:
+        """Build entry computations for the affine transformation."""
         kind = getattr(distribution_type, "kind", None)
         if kind not in {Kind.CONTINUOUS, Kind.DISCRETE}:
             raise TypeError("Unsupported distribution kind for affine transformation.")
 
-        computations, loop_analytical_flags = self._build_transformation_analytical_computations(
+        computations = self._build_transformation_entry_computations(
             transformation_name=TransformationName.AFFINE,
             bases=bases,
             methods=methods,
         )
         if computations:
-            return computations, loop_analytical_flags
+            return computations
 
         raise RuntimeError(
-            "Affine transformation produced no analytical computations. "
+            "Affine transformation produced no entry computations. "
             "At least one source characteristic must be present."
         )
 
