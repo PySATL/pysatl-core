@@ -18,6 +18,7 @@ from pysatl_core.distributions.computations.computation import (
     Method,
 )
 from pysatl_core.distributions.computations.options import EdgeOptionsDescriptor
+from pysatl_core.distributions.plans import ParentComputationPlan
 from pysatl_core.distributions.support import ContinuousSupport, ExplicitTableDiscreteSupport
 from pysatl_core.types import TransformationMethodSpec
 
@@ -27,7 +28,6 @@ if TYPE_CHECKING:
     from pysatl_core.distributions.computations.options import StepOptions
     from pysatl_core.distributions.distribution import Distribution
     from pysatl_core.distributions.registry.graph_primitives import ComputationEdgeMeta
-    from pysatl_core.distributions.strategies import ParentComputationPlan
 
 
 _planning: ContextVar[tuple[tuple[object, str], ...]] = ContextVar("entry_planning", default=())
@@ -85,7 +85,7 @@ def plan_entry(
     characteristic_options: Mapping[str, Any],
     computation_defaults: Mapping[str, Any],
 ) -> EntryPlan:
-    from pysatl_core.distributions.strategies import ParentComputationPlan, _resolve_option_group
+    from pysatl_core.distributions.strategies import _resolve_option_group
     from pysatl_core.transformations.transformation_method import TransformationMethod
 
     spec = method.spec if isinstance(method, TransformationMethod) else None

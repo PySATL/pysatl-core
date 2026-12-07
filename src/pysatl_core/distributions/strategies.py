@@ -20,6 +20,13 @@ from pysatl_core.distributions.computations.options import (
     ResolvedEdgeOptions,
     _BaseOption,
 )
+from pysatl_core.distributions.plans import (
+    ComputationPlan as ComputationPlan,
+    ComputationStep as ComputationStep,
+    ConversionComputationPlan,
+    EntryComputationPlan,
+    ParentComputationPlan as ParentComputationPlan,
+)
 from pysatl_core.distributions.registry import characteristic_registry
 from pysatl_core.types import Method, NumericArray
 
@@ -41,171 +48,8 @@ if TYPE_CHECKING:
 
 
 # --------------------------------------------------------------------------- #
-# Execution plan (introspection of how a strategy will compute a state)
+# Cached execution state accompanying the public plans
 # --------------------------------------------------------------------------- #
-
-
-@dataclass(frozen=True, slots=True)
-class ComputationStep:
-    """
-    One step of a strategy's execution plan for a target characteristic.
-
-    Attributes
-    ----------
-    target : GenericCharacteristicName
-        Characteristic produced by this step.
-    sources : tuple[GenericCharacteristicName, ...]
-        Characteristics consumed by this step.
-    edge_kind : str
-        Underlying edge kind: ``"entry_loop"`` or ``"computation"``.
-    method_name : str
-        Human-readable identifier of the underlying method (descriptor
-        ``name`` when available, otherwise ``target``).
-    options_descriptor : EdgeOptionsDescriptor
-        Compact descriptor describing which user-supplied options will
-        be consumed at this step.  Empty for self-loop steps.
-    """
-
-    target: GenericCharacteristicName
-    sources: tuple[GenericCharacteristicName, ...]
-    edge_kind: str
-    method_name: str
-    options_descriptor: EdgeOptionsDescriptor = field(default_factory=EdgeOptionsDescriptor)
-
-
-@dataclass(frozen=True, slots=True)
-class ComputationPlan:
-    """
-    Plan describing how a strategy will compute ``target`` for a distribution.
-
-    Attributes
-    ----------
-    target : GenericCharacteristicName
-        Characteristic the plan resolves.
-    source : GenericCharacteristicName
-        Starting characteristic of the plan (a self-loop characteristic
-        in :attr:`Distribution.entry_computations`).
-    steps : tuple[ComputationStep, ...]
-        Ordered sequence of steps.  For a single-loop plan there is
-        exactly one step ``source -> source``; for a conversion plan
-        the first step starts at ``source`` and the last step targets
-        ``target``.
-    source_plans : tuple[ComputationPlan, ...]
-        All initial source plans selected for a conversion, in preparation order.
-    dependencies : tuple[ParentComputationPlan, ...]
-        Direct parent dependencies of an entry; empty for conversion plans.
-    """
-
-    target: GenericCharacteristicName
-    source: GenericCharacteristicName
-    steps: tuple[ComputationStep, ...]
-    variant_name: str | None = None
-    mode: str = "evaluate"
-    domain: tuple[float, float] | None = None
-    dependencies: tuple[ParentComputationPlan, ...] = ()
-    source_plan: ComputationPlan | None = None
-    source_plans: tuple[ComputationPlan, ...] = field(default=(), kw_only=True)
-    _cache_key: Hashable | None = field(default=None, repr=False, compare=False)
-
-    def required_options(self) -> tuple[str, ...]:
-        """
-        Return the names of all options that may be consumed by the plan.
-
-        Useful for users that want to know which keyword arguments are
-        meaningful for a particular ``query_method`` / ``calculate_characteristic``
-        call.
-        """
-        seen: dict[str, None] = {}
-        for step in self.steps:
-            for opt in step.options_descriptor.options:
-                seen.setdefault(opt.name, None)
-        return tuple(seen)
-
-    def required_characteristic_options(self) -> tuple[str, ...]:
-        """
-        Return the names of all *characteristic* options across all steps.
-
-        These are the options that are intrinsic to the characteristic and
-        should be broadcast to every step that declares them.  They also
-        affect the cache key.
-        """
-        seen: dict[str, None] = {}
-        for step in self.steps:
-            for opt in step.options_descriptor.characteristic_options:
-                seen.setdefault(opt.name, None)
-        return tuple(seen)
-
-    def required_computation_options(self) -> tuple[str, ...]:
-        """
-        Return the names of all *computation* options across all steps.
-
-        These are fitter-specific options that control numerical algorithms.
-        Both option kinds affect the preparation cache key.
-        """
-        seen: dict[str, None] = {}
-        for step in self.steps:
-            for opt in step.options_descriptor.computation_options:
-                seen.setdefault(opt.name, None)
-        return tuple(seen)
-
-    def with_options(self, step_index: int, **kwargs: Any) -> dict[int, ResolvedEdgeOptions]:
-        """
-        Create a :data:`StepOptions` mapping with validated options for one step.
-
-        This is the recommended way to build the ``options`` parameter for
-        :meth:`ComputationStrategy.query_method`.  Call it once per step
-        that needs non-default options and merge the results::
-
-            plan = distr.explain_computation_path("ppf")
-            opts = plan.with_options(0, tol=0.1) | plan.with_options(1, eps=1e-3)
-            ppf = distr.query_method("ppf", options=opts)
-
-        Option values are validated eagerly (type-cast + predicate check)
-        so errors surface here rather than deep inside the strategy.
-
-        Parameters
-        ----------
-        step_index : int
-            0-based index into :attr:`steps`.
-        **kwargs : Any
-            Option values for that step.
-
-        Returns
-        -------
-        dict[int, ResolvedEdgeOptions]
-            A single-entry :data:`StepOptions` mapping that can be
-            merged with other such mappings via ``|``.
-
-        Raises
-        ------
-        IndexError
-            If ``step_index`` is out of range.
-        TypeError
-            If a value cannot be cast to the declared type.
-        ValueError
-            If a value fails the option's validation predicate.
-        """
-        if step_index < 0 or step_index >= len(self.steps):
-            raise IndexError(
-                f"step_index {step_index} out of range for plan with {len(self.steps)} steps."
-            )
-        resolved = self.steps[step_index].options_descriptor.with_values(**kwargs)
-        return {step_index: resolved}
-
-
-# --------------------------------------------------------------------------- #
-# Cached plan (internal — keeps actual edge / loop refs alongside ComputationPlan)
-# --------------------------------------------------------------------------- #
-
-
-@dataclass(frozen=True, slots=True)
-class ParentComputationPlan:
-    """One role/characteristic dependency selected by its parent's strategy."""
-
-    role: str
-    characteristic: str
-    domain: tuple[float, float] | None
-    plan: ComputationPlan
 
 
 @dataclass(frozen=True, slots=True)
@@ -750,17 +594,13 @@ class DefaultComputationStrategy:
                                 known.add(source)
                         known.add(edge.method.target)
                     source_plans = tuple(sources)
-                    source_plan = next(p for p in source_plans if p.target == src)
                     steps = tuple(self._step_for_edge(edge) for edge in path)
                     return _CachedPlan(
-                        plan=ComputationPlan(
+                        plan=ConversionComputationPlan(
                             target=state,
                             source=src,
                             steps=steps,
-                            variant_name=source_plan.variant_name,
-                            mode=source_plan.mode,
                             domain=domain,
-                            source_plan=source_plan,
                             source_plans=source_plans,
                         ),
                         loop_method=None,
@@ -823,14 +663,13 @@ class DefaultComputationStrategy:
             )
             step = replace(step, method_name=name, options_descriptor=entry.descriptor)
             return _CachedPlan(
-                plan=ComputationPlan(
-                    state,
-                    state,
-                    (step,),
-                    name,
-                    entry.spec.mode if entry.spec else "evaluate",
-                    entry.domain,
-                    tuple(p for _, p in entry.parents),
+                plan=EntryComputationPlan(
+                    target=state,
+                    step=step,
+                    variant_name=name,
+                    mode=entry.spec.mode if entry.spec else "evaluate",
+                    domain=entry.domain,
+                    dependencies=tuple(p for _, p in entry.parents),
                 ),
                 loop_method=self._loop_method(loop) if loop is not None else methods[name],
                 edges=(),
@@ -891,10 +730,9 @@ class DefaultComputationStrategy:
         """Expose a prepared source to the existing distribution-based fitters."""
         key = (id(distr), method.target)
         return _CachedPlan(
-            ComputationPlan(
-                method.target,
-                method.target,
-                (ComputationStep(method.target, (method.target,), "entry_loop", method.target),),
+            EntryComputationPlan(
+                target=method.target,
+                step=ComputationStep(method.target, (method.target,), "entry_loop", method.target),
                 domain=domain,
                 _cache_key=key,
             ),

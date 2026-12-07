@@ -25,6 +25,7 @@ from pysatl_core.distributions.computations.options import (
     ResolvedEdgeOptions,
 )
 from pysatl_core.distributions.distribution import Distribution
+from pysatl_core.distributions.plans import ConversionComputationPlan, EntryComputationPlan
 from pysatl_core.distributions.registry import CharacteristicRegistry
 from pysatl_core.distributions.strategies import (
     ComputationPlan,
@@ -209,6 +210,7 @@ class TestExplainAndPathCache:
         plan = strategy.explain_computation_path("pdf", distr)
 
         assert isinstance(plan, ComputationPlan)
+        assert isinstance(plan, EntryComputationPlan)
         assert plan.target == "pdf"
         assert plan.source == "pdf"
         assert len(plan.steps) == 1
@@ -232,6 +234,7 @@ class TestExplainAndPathCache:
 
         plan = strategy.explain_computation_path("cdf", distr)
 
+        assert isinstance(plan, ConversionComputationPlan)
         assert plan.source == "pdf"
         assert plan.target == "cdf"
         assert len(plan.steps) == 1
