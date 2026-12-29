@@ -332,9 +332,9 @@ def configure_exponential_family() -> None:
             """
             Transform gradient from base parameter (rate λ) to scale β = 1/λ.
 
-            The transformation is: β = 1/λ.
-            Derivative: dβ/dλ = -1/λ².
-            Hence: grad_β = grad_λ * (-1/λ²) = -grad_λ / λ².
+            The transformation is: λ = 1/β.
+            Derivative: dλ/dβ = -1/β² = -λ².
+            Hence: grad_β = grad_λ * dλ/dβ = -grad_λ * λ².
 
             Parameters
             ----------
@@ -346,9 +346,9 @@ def configure_exponential_family() -> None:
             NumericArray
                 Gradient with respect to β, shape (..., 1).
             """
-            lam = 1.0 / self.beta  # λ = 1/β
+            lam = 1.0 / self.beta
             grad_lam = grad_base[..., 0]
-            grad_beta = -grad_lam / (lam * lam)
+            grad_beta = -grad_lam * (lam * lam)
             return grad_beta[..., np.newaxis].astype(np.float64)
 
     ParametricFamilyRegister.register(Exponential)

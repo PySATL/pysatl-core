@@ -257,38 +257,26 @@ class TestUniformFamily(BaseDistributionTest):
         np.testing.assert_allclose(grad, expected, rtol=self.CALCULATION_PRECISION)
 
     def test_score_meanWidth_parametrization(self):
-        """Test SCORE for meanWidth parametrization via chain rule."""
-        mean, width = 3.5, 3.0  # corresponds to a=2, b=5
+        """Test SCORE for meanWidth parametrization against analytical formula."""
+        mean, width = 3.5, 3.0
         dist = self.uniform_family(parametrization_name="meanWidth", mean=mean, width=width)
-        x = np.array([2.0, 3.5, 5.0])
+        x = np.array([2.5, 3.5, 4.5])
         grad = dist.family.score(dist.parametrization, x)
 
-        _a, _b = 2.0, 5.0
-        base_grad_a = 1.0 / 3.0
-        base_grad_b = -1.0 / 3.0
-        # Transform to (mean, width)
-        expected_mean = 0.5 * (base_grad_a + base_grad_b)
-        expected_width = -base_grad_a + base_grad_b
-        expected = np.tile([expected_mean, expected_width], (len(x), 1))
+        expected = np.tile([0.0, -1.0 / width], (len(x), 1))
 
         np.testing.assert_allclose(grad, expected, rtol=self.CALCULATION_PRECISION)
 
     def test_score_minRange_parametrization(self):
-        """Test SCORE for minRange parametrization via chain rule."""
-        minimum, range_val = 2.0, 3.0  # a=2, b=5
+        """Test SCORE for minRange parametrization against analytical formula."""
+        minimum, range_val = 2.0, 3.0
         dist = self.uniform_family(
             parametrization_name="minRange", minimum=minimum, range_val=range_val
         )
-        x = np.array([2.0, 3.5, 5.0])
+        x = np.array([2.5, 3.5, 4.5])
         grad = dist.family.score(dist.parametrization, x)
 
-        _a, _b = 2.0, 5.0
-        base_grad_a = 1.0 / 3.0
-        base_grad_b = -1.0 / 3.0
-        # Transform to (minimum, range_val)
-        expected_min = base_grad_a
-        expected_range = -base_grad_a + base_grad_b
-        expected = np.tile([expected_min, expected_range], (len(x), 1))
+        expected = np.tile([0.0, -1.0 / range_val], (len(x), 1))
 
         np.testing.assert_allclose(grad, expected, rtol=self.CALCULATION_PRECISION)
 
@@ -311,6 +299,56 @@ class TestUniformFamily(BaseDistributionTest):
         grad = dist.family.score(dist.parametrization, np.array([x]))
         np.testing.assert_allclose(grad[0, 0], grad_a_num, rtol=1e-5)
         np.testing.assert_allclose(grad[0, 1], grad_b_num, rtol=1e-5)
+
+    def test_score_meanWidth_numerical_derivative(self):
+        """Compare SCORE with finite-difference derivatives of log-density for meanWidth."""
+        mean, width = 3.5, 3.0
+        dist = self.uniform_family(parametrization_name="meanWidth", mean=mean, width=width)
+        x = np.array([2.5, 3.5, 4.5])
+
+        def logpdf_mean_width(mean_val: float, width_val: float) -> np.ndarray:
+            return uniform.logpdf(x, loc=mean_val - width_val / 2.0, scale=width_val)
+
+        eps = 1e-6
+        grad_mean_num = (
+            logpdf_mean_width(mean + eps, width) - logpdf_mean_width(mean - eps, width)
+        ) / (2 * eps)
+        grad_width_num = (
+            logpdf_mean_width(mean, width + eps) - logpdf_mean_width(mean, width - eps)
+        ) / (2 * eps)
+        expected = np.stack([grad_mean_num, grad_width_num], axis=-1)
+
+        grad = dist.family.score(dist.parametrization, x)
+        assert grad.shape == (len(x), 2)
+        assert grad.dtype == float
+        np.testing.assert_allclose(grad, expected, rtol=1e-5)
+
+    def test_score_minRange_numerical_derivative(self):
+        """Compare SCORE with finite-difference derivatives of log-density for minRange."""
+        minimum, range_val = 2.0, 3.0
+        dist = self.uniform_family(
+            parametrization_name="minRange", minimum=minimum, range_val=range_val
+        )
+        x = np.array([2.5, 3.5, 4.5])
+
+        def logpdf_minimum_range(minimum_val: float, range_val: float) -> np.ndarray:
+            return uniform.logpdf(x, loc=minimum_val, scale=range_val)
+
+        eps = 1e-6
+        grad_minimum_num = (
+            logpdf_minimum_range(minimum + eps, range_val)
+            - logpdf_minimum_range(minimum - eps, range_val)
+        ) / (2 * eps)
+        grad_range_num = (
+            logpdf_minimum_range(minimum, range_val + eps)
+            - logpdf_minimum_range(minimum, range_val - eps)
+        ) / (2 * eps)
+        expected = np.stack([grad_minimum_num, grad_range_num], axis=-1)
+
+        grad = dist.family.score(dist.parametrization, x)
+        assert grad.shape == (len(x), 2)
+        assert grad.dtype == float
+        np.testing.assert_allclose(grad, expected, rtol=1e-5)
 
     def test_score_with_integer_x(self):
         """Test that SCORE returns float gradient even for integer x."""
