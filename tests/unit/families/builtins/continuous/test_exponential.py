@@ -230,16 +230,13 @@ class TestExponentialFamily(BaseDistributionTest):
         np.testing.assert_allclose(grad, expected, rtol=self.CALCULATION_PRECISION)
 
     def test_score_scale_parametrization(self):
-        """Test SCORE for scale parametrization via chain rule."""
-        beta = 2.0  # lambda = 0.5
+        """Test SCORE for scale parametrization against analytical formula."""
+        beta = 2.0
         dist = self.exponential_family(parametrization_name="scale", beta=beta)
-        x = np.array([0.0, 1.0, 2.0, 3.0])
+        x = np.array([0.5, 1.0, 2.0, 3.0])
         grad = dist.family.score(dist.parametrization, x)
 
-        lam = 1.0 / beta
-        base_grad = 1.0 / lam - x
-        expected = -base_grad / (lam * lam)
-        expected = expected[..., np.newaxis]
+        expected = (-1.0 / beta + x / beta**2)[..., np.newaxis]
 
         np.testing.assert_allclose(grad, expected, rtol=self.CALCULATION_PRECISION)
 
@@ -257,6 +254,23 @@ class TestExponentialFamily(BaseDistributionTest):
 
         grad = dist.family.score(dist.parametrization, np.array([x]))
         np.testing.assert_allclose(grad[0, 0], grad_num, rtol=1e-5)
+
+    def test_score_scale_numerical_derivative(self):
+        """Compare SCORE with finite-difference derivatives of log-density for scale."""
+        beta = 2.0
+        dist = self.exponential_family(parametrization_name="scale", beta=beta)
+        x = np.array([0.5, 1.0, 2.5])
+
+        def logpdf_beta(beta_val: float) -> np.ndarray:
+            return expon.logpdf(x, scale=beta_val)
+
+        eps = 1e-6
+        grad_num = (logpdf_beta(beta + eps) - logpdf_beta(beta - eps)) / (2 * eps)
+
+        grad = dist.family.score(dist.parametrization, x)
+        assert grad.shape == (len(x), 1)
+        assert grad.dtype == float
+        np.testing.assert_allclose(grad[:, 0], grad_num, rtol=1e-5)
 
     @pytest.mark.parametrize(
         "parametrization_name, params",

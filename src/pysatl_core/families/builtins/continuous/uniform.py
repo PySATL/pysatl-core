@@ -386,17 +386,17 @@ def configure_uniform_family() -> None:
             """
             Transform gradient from base parameters (a, b) to (mean, width).
 
-            The transformation is:
-                mean = (a + b) / 2
-                width = b - a
+            The inverse transformation is:
+                a = mean - width / 2
+                b = mean + width / 2
 
             The Jacobian matrix:
-                d(mean)/da = 0.5,   d(mean)/db = 0.5
-                d(width)/da = -1,    d(width)/db = 1
+                da/dmean = 1,      db/dmean = 1
+                da/dwidth = -0.5,  db/dwidth = 0.5
 
             Hence:
-                grad_mean = 0.5 * (grad_a + grad_b)
-                grad_width = -grad_a + grad_b
+                grad_mean = grad_a + grad_b
+                grad_width = 0.5 * (grad_b - grad_a)
 
             Parameters
             ----------
@@ -410,8 +410,8 @@ def configure_uniform_family() -> None:
             """
             grad_a = grad_base[..., 0]
             grad_b = grad_base[..., 1]
-            grad_mean = 0.5 * (grad_a + grad_b)
-            grad_width = -grad_a + grad_b
+            grad_mean = grad_a + grad_b
+            grad_width = 0.5 * (grad_b - grad_a)
             return np.stack([grad_mean, grad_width], axis=-1)
 
     @parametrization(family=Uniform, name="minRange")
@@ -450,17 +450,17 @@ def configure_uniform_family() -> None:
             """
             Transform gradient from base parameters (a, b) to (minimum, range_val).
 
-            The transformation is:
-                minimum = a
-                range_val = b - a
+            The inverse transformation is:
+                a = minimum
+                b = minimum + range_val
 
             The Jacobian matrix:
-                d(minimum)/da = 1,    d(minimum)/db = 0
-                d(range_val)/da = -1,  d(range_val)/db = 1
+                da/dminimum = 1,  db/dminimum = 1
+                da/drange_val = 0,  db/drange_val = 1
 
             Hence:
-                grad_minimum = grad_a
-                grad_range = -grad_a + grad_b
+                grad_minimum = grad_a + grad_b
+                grad_range = grad_b
 
             Parameters
             ----------
@@ -474,8 +474,8 @@ def configure_uniform_family() -> None:
             """
             grad_a = grad_base[..., 0]
             grad_b = grad_base[..., 1]
-            grad_minimum = grad_a
-            grad_range = -grad_a + grad_b
+            grad_minimum = grad_a + grad_b
+            grad_range = grad_b
             return np.stack([grad_minimum, grad_range], axis=-1)
 
     ParametricFamilyRegister.register(Uniform)
