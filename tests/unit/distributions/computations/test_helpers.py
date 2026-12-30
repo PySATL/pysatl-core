@@ -10,6 +10,7 @@ __copyright__ = "Copyright (c) 2025 PySATL project"
 __license__ = "SPDX-License-Identifier: MIT"
 
 from typing import Any
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -19,11 +20,62 @@ from pysatl_core.distributions.computations._utils import (
     build_tail_table,
     collect_discrete_support,
     estimate_support_bounds,
+    resolve,
 )
+from pysatl_core.distributions.distribution import Distribution
 from pysatl_core.distributions.support import (
     ExplicitTableDiscreteSupport,
     IntegerLatticeDiscreteSupport,
 )
+from pysatl_core.types import CharacteristicName, NumericArray
+
+
+class TestResolve:
+    def test_only_evaluates_real_inputs_with_their_options(self) -> None:
+        distr = Mock(spec=Distribution)
+
+        def characteristic(xs: NumericArray, *, scale: int) -> NumericArray:
+            return xs * scale
+
+        method = distr.query_method.return_value
+        method.side_effect = characteristic
+        resolved = resolve(distr, CharacteristicName.PDF)
+        distr.query_method.assert_called_once_with(CharacteristicName.PDF)
+        method.assert_not_called()
+
+        points = np.array([2, 3], dtype=np.int16)
+        for xs in (points, points[:0]):
+            method.reset_mock()
+            result = resolved(xs, scale=2)
+            np.testing.assert_array_equal(result, xs * 2, strict=True)
+            method.assert_called_once_with(xs, scale=2)
+
+    @pytest.mark.parametrize("value", [1.0, np.array(1.0)])
+    def test_scalar_result_rejected_on_evaluation(self, value: Any) -> None:
+        distr = Mock(spec=Distribution)
+        distr.query_method.return_value.return_value = value
+        resolved = resolve(distr, CharacteristicName.PDF)
+        with pytest.raises(TypeError, match="pdf.*scalar"):
+            resolved(np.array([2.0]))
+
+    @pytest.mark.parametrize("shape", [(1,), (2, 1)])
+    def test_rejects_wrong_output_shape(self, shape: tuple[int, ...]) -> None:
+        distr = Mock(spec=Distribution)
+        distr.query_method.return_value.return_value = np.zeros(shape)
+        resolved = resolve(distr, CharacteristicName.CDF)
+        with pytest.raises(ValueError, match="cdf.*shape"):
+            resolved(np.array([2.0, 3.0]))
+
+    def test_preserves_method_type_error(self) -> None:
+        distr = Mock(spec=Distribution)
+        error = TypeError("invalid scale")
+        distr.query_method.return_value.side_effect = error
+        resolved = resolve(distr, CharacteristicName.PDF)
+        with pytest.raises(TypeError) as exc:
+            resolved(np.array([2.0]), scale="invalid")
+        assert exc.value is error
+        assert any("must accept NumPy array inputs" in note for note in exc.value.__notes__)
+
 
 # ===================================================================
 # collect_discrete_support
