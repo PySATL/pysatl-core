@@ -36,9 +36,8 @@ def resolve(
     Obtain an array-semantic callable for *name* from *distribution*.
 
     The callable must accept a 1-D NumPy array and return a NumPy array of the
-    same length.  If the underlying method is a scalar function (returns a
-    0-dimensional result when given a 1-D array, or raises :class:`TypeError`),
-    a :class:`TypeError` is raised immediately.
+    same length. Resolution does not evaluate the method. Its output shape
+    is checked on each call, using the actual input and options.
 
     .. note::
         Scalar functions are **not** supported.  They are significantly slower
@@ -57,31 +56,26 @@ def resolve(
     -------
     Callable[..., NumericArray]
         Array-semantic callable ``(x, **options) -> NumericArray``.
-
-    Raises
-    ------
-    TypeError
-        If the characteristic function is scalar (does not accept or return
-        NumPy arrays).
     """
     fn = distribution.query_method(name)
+    label = f"Characteristic '{name}' of distribution '{type(distribution).__name__}'"
 
-    _probe = np.array([0.5])
-    try:
-        result = fn(_probe)
-        if np.ndim(result) == 0:
-            raise TypeError
-    except TypeError:
-        raise TypeError(
-            f"Characteristic '{name}' of distribution "
-            f"'{type(distribution).__name__}' is implemented as a scalar "
-            "function.  Scalar functions are not supported — implement the "
-            "function to accept and return NumPy arrays directly.  "
-            "Scalar functions incur a per-element Python call overhead and "
-            "are significantly slower for large inputs."
-        ) from None
+    def evaluate(x: NumericArray, **options: Any) -> NumericArray:
+        try:
+            result = fn(x, **options)
+        except TypeError as exc:
+            # A TypeError can also come from inside a valid array implementation.
+            exc.add_note(f"{label} must accept NumPy array inputs (received shape {x.shape}).")
+            raise
 
-    return fn
+        values: NumericArray = np.asanyarray(result)
+        if values.ndim == 0:
+            raise TypeError(f"{label} returned a scalar; expected an array of shape {x.shape}.")
+        if values.shape != x.shape:
+            raise ValueError(f"{label} returned shape {values.shape}; expected {x.shape}.")
+        return values
+
+    return evaluate
 
 
 def collect_discrete_support(support: DiscreteSupport) -> np.ndarray:
